@@ -27,6 +27,7 @@ from ui.win32_utils import (
     VK_F11,
     WM_HOTKEY,
     enable_per_monitor_dpi_awareness,
+    get_foreground_hwnd,
     get_window_rect,
     register_global_hotkey,
     unregister_global_hotkey,
@@ -66,10 +67,12 @@ class GlobalHotkeyFilter(QAbstractNativeEventFilter):
 
 
 class RealtimeCaptureWorker(QThread):
-    """Background capture -> diff -> OCR -> translate -> layout loop."""
+    """Background capture -> instant page-change clear -> OCR -> translate -> stale-frame guard loop."""
 
     frame_ready = pyqtSignal(object)  # FrameResult
     status_changed = pyqtSignal(str)
+    busy_changed = pyqtSignal(bool)
+    count_changed = pyqtSignal(int)
     cleared = pyqtSignal()
 
     def __init__(self, pipeline: TranslationPipeline, settings: AppSettings) -> None:
@@ -82,7 +85,13 @@ class RealtimeCaptureWorker(QThread):
         self._force_event = threading.Event()
         self._single_shot = False
         self._target_hwnd: int = 0
+        self._own_hwnds: set[int] = set()
         self._last_ocr_ts: float = 0.0
+        self._last_fg_hwnd: int = 0
+
+    def set_own_hwnds(self, hwnds: set[int]) -> None:
+        with self._lock:
+            self._own_hwnds = set(hwnds)
 
     def update_settings(self, settings: AppSettings) -> None:
         with self._lock:
@@ -134,6 +143,7 @@ class RealtimeCaptureWorker(QThread):
                     single_shot = self._single_shot
                     settings = self._settings
                     hwnd = self._target_hwnd
+                    own_hwnds = self._own_hwnds
                     if single_shot:
                         self._single_shot = False
 
@@ -148,23 +158,40 @@ class RealtimeCaptureWorker(QThread):
                 rect = self._resolve_capture_rect(capturer, settings, hwnd)
                 if rect is None:
                     self.cleared.emit()
+                    self.count_changed.emit(0)
                     self.status_changed.emit("目标窗口已最小化或关闭，等待窗口恢复...")
-                    time.sleep(0.4)
+                    time.sleep(0.35)
                     continue
+
+                # 1. Detect foreground window switches instantaneously -> wipe stale badges immediately!
+                fg_hwnd = get_foreground_hwnd()
+                window_switched = False
+                if fg_hwnd and fg_hwnd not in own_hwnds:
+                    if self._last_fg_hwnd and fg_hwnd != self._last_fg_hwnd:
+                        window_switched = True
+                    self._last_fg_hwnd = fg_hwnd
 
                 frame = capturer.grab_rect(rect)
                 if frame is None:
-                    time.sleep(0.25)
+                    time.sleep(0.2)
                     continue
 
                 diff = capturer.compute_frame_diff(frame)
+                major_page_change = window_switched or diff >= settings.clear_diff_threshold
                 now = time.monotonic()
-                periodic_due = (now - self._last_ocr_ts) >= max(1.5, settings.force_refresh_sec)
+                periodic_due = (now - self._last_ocr_ts) >= max(2.0, settings.force_refresh_sec)
 
-                if not forced and diff < settings.diff_threshold and not periodic_due:
-                    self._force_event.wait(timeout=max(0.15, settings.interval_ms / 1000.0))
+                # Immediately clear old page's badges when switching pages, scrolling heavily, or manually refreshing!
+                if major_page_change or single_shot:
+                    self.cleared.emit()
+                    self.count_changed.emit(0)
+
+                if not forced and not major_page_change and diff < settings.diff_threshold and not periodic_due:
+                    self._force_event.wait(timeout=max(0.12, settings.interval_ms / 1000.0))
                     continue
 
+                self.busy_changed.emit(True)
+                self.status_changed.emit("⏳ 正在识别并翻译当前页面...")
                 try:
                     result = self.pipeline.process_image(
                         frame.image_bgr,
@@ -172,19 +199,43 @@ class RealtimeCaptureWorker(QThread):
                         origin_y=frame.origin_y,
                     )
                     self._last_ocr_ts = time.monotonic()
+
+                    # 2. Stale-Frame Discard Guard: if user switched page/scrolled WHILE we were translating,
+                    # discard stale badges so Page A NEVER overlays onto Page B!
+                    if not single_shot:
+                        new_fg = get_foreground_hwnd()
+                        fg_changed_mid = (
+                            bool(new_fg)
+                            and new_fg not in own_hwnds
+                            and bool(self._last_fg_hwnd)
+                            and new_fg != self._last_fg_hwnd
+                        )
+                        post_frame = capturer.grab_rect(rect)
+                        post_diff = capturer.compare_with_last(post_frame) if post_frame is not None else 0.0
+                        if fg_changed_mid or post_diff >= settings.clear_diff_threshold:
+                            self.cleared.emit()
+                            self.count_changed.emit(0)
+                            self.status_changed.emit("检测到页面已切换，正在重新识别新页面...")
+                            capturer.reset_diff()
+                            self._force_event.set()
+                            continue
+
                     self.frame_ready.emit(result)
+                    self.count_changed.emit(len(result.items))
 
                     eng = result.engine_used or "本地缓存"
                     if result.items:
                         self.status_changed.emit(
-                            f"✓ 已翻译 {len(result.items)} 处外文  ·  OCR {result.ocr_ms:.0f}ms + 翻译 {result.translate_ms:.0f}ms  ·  引擎: {eng}"
+                            f"✓ 已刷新 {len(result.items)} 处外文  ·  OCR {result.ocr_ms:.0f}ms + 译 {result.translate_ms:.0f}ms  ·  {eng}"
                         )
                     else:
                         self.status_changed.emit(
-                            f"实时监控中（当前画面未检测到需要翻译的外文 · {result.ocr_ms:.0f}ms）"
+                            f"✓ 当前页面无待译外文（已自动忽略中文 · {result.ocr_ms:.0f}ms）"
                         )
                 except Exception as exc:
                     self.status_changed.emit(f"识别出错: {exc}")
+                finally:
+                    self.busy_changed.emit(False)
 
                 if not self._stop_requested:
                     self._force_event.wait(timeout=max(0.12, settings.interval_ms / 1000.0))
@@ -236,6 +287,7 @@ class SwitchTranslatorApp(QObject):
 
         self.overlay.show()
         self.bar.show()
+        self.worker.set_own_hwnds({int(self.overlay.winId()), int(self.bar.winId()), int(self.orb.winId())})
         self._register_hotkeys()
         self.worker.start()
 
@@ -299,10 +351,14 @@ class SwitchTranslatorApp(QObject):
         self.bar.minimize_to_tray_requested.connect(self._minimize_to_tray)
         self.bar.quit_requested.connect(self.quit_app)
         self.orb.clicked.connect(self._expand_from_orb)
+        self.orb.refresh_clicked.connect(self.force_translate_once)
         self.orb.context_menu_requested.connect(self._show_orb_menu)
 
         self.worker.frame_ready.connect(self.overlay.set_frame_result)
         self.worker.status_changed.connect(self.bar.set_status_text)
+        self.worker.busy_changed.connect(self.bar.set_busy_state)
+        self.worker.busy_changed.connect(self.orb.set_busy)
+        self.worker.count_changed.connect(self.orb.set_item_count)
         self.worker.cleared.connect(self.overlay.clear_translations)
 
     def _position_bar_top_center(self) -> None:
@@ -351,12 +407,14 @@ class SwitchTranslatorApp(QObject):
         self.bar.set_overlay_visible_state(self._overlay_visible)
 
     def force_translate_once(self) -> None:
-        self.bar.set_status_text("正在立即识别当前画面...")
+        self.overlay.clear_translations()
+        self.bar.set_status_text("⏳ 正在手动刷新并重新识别当前画面...")
         if not self._overlay_visible:
             self.toggle_overlay_visible()
         self.worker.trigger_once()
 
     def select_fullscreen(self) -> None:
+        self.overlay.clear_translations()
         self.settings.capture_mode = "fullscreen"
         self.settings.capture_region = None
         save_settings(self.settings)
@@ -364,7 +422,7 @@ class SwitchTranslatorApp(QObject):
         self.worker.update_settings(self.settings)
         self.overlay.set_show_region_border(False)
         self.bar.set_target_label("🖥 全屏")
-        self.bar.set_status_text("已切换为全屏实时识别")
+        self.bar.set_status_text("已切换为全屏任意页面实时识别")
 
     def open_region_selector(self) -> None:
         was_running = self._running
@@ -412,12 +470,14 @@ class SwitchTranslatorApp(QObject):
             self.toggle_running()
 
     def on_language_changed(self, lang_code: str) -> None:
+        self.overlay.clear_translations()
         self.settings.source_lang = lang_code
         save_settings(self.settings)
         self.worker.update_settings(self.settings)
-        self.bar.set_status_text(f"已切换识别语言，正在加载模型并刷新画面...")
+        self.bar.set_status_text("已切换识别语言，正在重新识别当前画面...")
 
     def on_placement_changed(self, placement_code: str) -> None:
+        self.overlay.clear_translations()
         self.settings.placement_mode = placement_code
         save_settings(self.settings)
         self.worker.update_settings(self.settings)
