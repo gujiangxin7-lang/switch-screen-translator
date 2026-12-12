@@ -107,9 +107,10 @@ QPushButton#CloseBtn:hover {
 
 
 class FloatingGlassOrb(QWidget):
-    """Draggable 56x56 iOS AssistiveTouch-style crystal glass floating orb for desktop."""
+    """Draggable 58x58 iOS AssistiveTouch-style crystal glass floating orb with edge snap & quick menu."""
 
     clicked = pyqtSignal()
+    context_menu_requested = pyqtSignal(QPoint)
 
     def __init__(self, exclude_from_capture: bool = True, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -120,8 +121,8 @@ class FloatingGlassOrb(QWidget):
         self._moved = False
 
         self.setFixedSize(58, 58)
-        self.setWindowTitle("Switch 翻译悬浮球")
-        self.setToolTip("点击展开透明玻璃控制栏 · 拖拽移动位置")
+        self.setWindowTitle("全屏翻译悬浮球")
+        self.setToolTip("左键展开玻璃控制条 · 右键快捷菜单 · 拖拽自动贴边")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -181,6 +182,10 @@ class FloatingGlassOrb(QWidget):
         p.drawEllipse(QRectF(41, 6, 11, 11))
 
     def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.RightButton:
+            self.context_menu_requested.emit(event.globalPosition().toPoint())
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             self._press_global = event.globalPosition().toPoint()
             self._drag_origin = self._press_global - self.frameGeometry().topLeft()
@@ -204,6 +209,16 @@ class FloatingGlassOrb(QWidget):
             self._press_global = None
             if not was_moved:
                 self.clicked.emit()
+            else:
+                # Magnetic snap to nearest left or right screen edge
+                from PyQt6.QtGui import QGuiApplication
+                scr = QGuiApplication.screenAt(self.geometry().center()) or QGuiApplication.primaryScreen()
+                if scr:
+                    avail = scr.availableGeometry()
+                    cx = self.geometry().center().x()
+                    snap_x = avail.left() + 14 if cx < avail.center().x() else avail.right() - self.width() - 14
+                    snap_y = max(avail.top() + 12, min(avail.bottom() - self.height() - 16, self.y()))
+                    self.move(snap_x, snap_y)
             event.accept()
 
 
