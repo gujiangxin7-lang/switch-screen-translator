@@ -1,11 +1,11 @@
-"""iOS Liquid Glass floating dock & collapsible AssistiveTouch desktop floating orb."""
+"""iOS Liquid Glass floating dock & collapsible compact floating glass capsule with Refresh button."""
 
 from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import QPoint, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QFont, QLinearGradient, QPainter, QPen, QRadialGradient
+from PyQt6.QtCore import QPoint, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QFont, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -27,8 +27,8 @@ from ui.win32_utils import list_visible_windows, set_exclude_from_capture
 
 _IOS_GLASS_BAR_QSS = """
 QWidget#DockFrame {
-    background-color: rgba(20, 26, 42, 206);
-    border: 1.2px solid rgba(255, 255, 255, 72);
+    background-color: rgba(20, 26, 42, 212);
+    border: 1.2px solid rgba(255, 255, 255, 76);
     border-radius: 20px;
     font-family: "Microsoft YaHei UI";
 }
@@ -42,7 +42,7 @@ QLabel#Title {
     font-size: 13px;
 }
 QLabel#Status {
-    color: rgba(226, 232, 240, 180);
+    color: rgba(226, 232, 240, 195);
     font-size: 11px;
 }
 QComboBox {
@@ -56,7 +56,7 @@ QComboBox {
 }
 QComboBox:hover {
     background-color: rgba(255, 255, 255, 38);
-    border-color: rgba(255, 255, 255, 110);
+    border-color: rgba(255, 255, 255, 115);
 }
 QComboBox QAbstractItemView {
     background-color: rgba(15, 23, 42, 245);
@@ -67,7 +67,7 @@ QComboBox QAbstractItemView {
 QPushButton {
     background-color: rgba(255, 255, 255, 24);
     color: #FFFFFF;
-    border: 1px solid rgba(255, 255, 255, 46);
+    border: 1px solid rgba(255, 255, 255, 48);
     border-radius: 11px;
     padding: 5px 11px;
     font-size: 12px;
@@ -75,23 +75,28 @@ QPushButton {
 }
 QPushButton:hover {
     background-color: rgba(255, 255, 255, 44);
-    border-color: rgba(255, 255, 255, 115);
+    border-color: rgba(255, 255, 255, 120);
 }
 QPushButton#StartBtn {
-    background-color: rgba(14, 165, 233, 220);
-    border-color: rgba(186, 230, 253, 140);
+    background-color: rgba(14, 165, 233, 222);
+    border-color: rgba(186, 230, 253, 145);
     color: #FFFFFF;
 }
 QPushButton#StartBtn:hover {
-    background-color: rgba(56, 189, 248, 235);
+    background-color: rgba(56, 189, 248, 238);
 }
 QPushButton#PauseBtn {
-    background-color: rgba(245, 158, 11, 215);
-    border-color: rgba(253, 230, 138, 145);
+    background-color: rgba(245, 158, 11, 218);
+    border-color: rgba(253, 230, 138, 150);
     color: #FFFFFF;
 }
 QPushButton#PauseBtn:hover {
-    background-color: rgba(217, 119, 6, 235);
+    background-color: rgba(217, 119, 6, 238);
+}
+QPushButton#RefreshBusyBtn {
+    background-color: rgba(56, 189, 248, 210);
+    border-color: rgba(224, 242, 254, 180);
+    color: #FFFFFF;
 }
 QPushButton#CloseBtn {
     background-color: transparent;
@@ -107,29 +112,49 @@ QPushButton#CloseBtn:hover {
 
 
 class FloatingGlassOrb(QWidget):
-    """Draggable 58x58 iOS AssistiveTouch-style crystal glass floating orb with edge snap & quick menu."""
+    """Draggable iOS Liquid Glass floating capsule (118x50): [译 + status] | [↻ 刷新].
+
+    - Left half: click to expand full glass bar; shows live status dot & translated count.
+    - Right half: 1-click Refresh button with animated spinning indicator while recognizing!
+    - Drag anywhere to move with magnetic screen-edge snap; right-click for quick menu.
+    """
 
     clicked = pyqtSignal()
+    refresh_clicked = pyqtSignal()
     context_menu_requested = pyqtSignal(QPoint)
 
     def __init__(self, exclude_from_capture: bool = True, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._exclude = exclude_from_capture
         self._running = False
+        self._busy = False
+        self._item_count = 0
+        self._spin_angle = 0
+        self._hover_zone = ""  # "expand" | "refresh" | ""
         self._drag_origin: Optional[QPoint] = None
         self._press_global: Optional[QPoint] = None
+        self._press_local_x: float = 0.0
         self._moved = False
 
-        self.setFixedSize(58, 58)
-        self.setWindowTitle("全屏翻译悬浮球")
-        self.setToolTip("左键展开玻璃控制条 · 右键快捷菜单 · 拖拽自动贴边")
+        self.setFixedSize(118, 52)
+        self.setMouseTracking(True)
+        self.setWindowTitle("全屏翻译悬浮窗")
+        self.setToolTip("左侧「译」展开控制条 · 右侧「↻」立即刷新翻译 · 拖拽贴边 · 右键菜单")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self._spin_timer = QTimer(self)
+        self._spin_timer.setInterval(45)
+        self._spin_timer.timeout.connect(self._tick_spin)
+
+    def _tick_spin(self) -> None:
+        self._spin_angle = (self._spin_angle + 22) % 360
+        self.update()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -142,56 +167,123 @@ class FloatingGlassOrb(QWidget):
 
     def set_running(self, running: bool) -> None:
         self._running = running
+        self._update_tooltip()
         self.update()
+
+    def set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        if busy:
+            if not self._spin_timer.isActive():
+                self._spin_timer.start()
+        else:
+            self._spin_timer.stop()
+        self._update_tooltip()
+        self.update()
+
+    def set_item_count(self, count: int) -> None:
+        self._item_count = max(0, int(count))
+        self._update_tooltip()
+        self.update()
+
+    def _update_tooltip(self) -> None:
+        state_str = "正在识别刷新中…" if self._busy else (f"实时监控中 · 当前 {self._item_count} 处译文" if self._running else "已暂停")
+        self.setToolTip(f"{state_str}\n左半「译」展开设置 · 右半「↻」手动刷新 · 右键快捷菜单")
+
+    def _is_refresh_zone(self, local_x: float) -> bool:
+        return local_x >= (self.width() * 0.52)
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        p.fillRect(self.rect(), Qt.GlobalColor.transparent)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        r = QRectF(3, 3, 52, 52)
 
-        # Outer liquid-glass sphere
-        grad = QRadialGradient(r.left() + 16, r.top() + 14, 42)
-        grad.setColorAt(0.0, QColor(255, 255, 255, 165))
-        grad.setColorAt(0.45, QColor(45, 62, 92, 160))
-        grad.setColorAt(1.0, QColor(14, 20, 34, 195))
+        r = QRectF(3, 3, self.width() - 6, self.height() - 6)
+        rad = r.height() * 0.5
+
+        # Soft outer shadow
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 82))
+        p.drawRoundedRect(r.translated(0, 2), rad, rad)
+
+        # Frosted liquid-glass capsule body
+        grad = QLinearGradient(r.topLeft(), r.bottomLeft())
+        grad.setColorAt(0.0, QColor(36, 48, 72, 224))
+        grad.setColorAt(1.0, QColor(15, 22, 36, 232))
         p.setBrush(grad)
-        p.setPen(QPen(QColor(255, 255, 255, 165), 1.6))
-        p.drawEllipse(r)
+        p.setPen(QPen(QColor(255, 255, 255, 138), 1.4))
+        p.drawRoundedRect(r, rad, rad)
 
-        # Inner frosted crystal ring
-        inner = QRectF(11, 11, 36, 36)
-        ig = QLinearGradient(inner.topLeft(), inner.bottomLeft())
-        ig.setColorAt(0.0, QColor(255, 255, 255, 115))
-        ig.setColorAt(1.0, QColor(255, 255, 255, 26))
-        p.setBrush(ig)
-        p.setPen(QPen(QColor(255, 255, 255, 130), 1.0))
-        p.drawEllipse(inner)
+        # Top specular glass sheen
+        sheen = QRectF(r.left() + 6, r.top() + 1.5, r.width() - 12, r.height() * 0.36)
+        sg = QLinearGradient(sheen.topLeft(), sheen.bottomLeft())
+        sg.setColorAt(0.0, QColor(255, 255, 255, 68))
+        sg.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(sg)
+        p.drawRoundedRect(sheen, sheen.height() * 0.5, sheen.height() * 0.5)
 
-        # Central '译' monogram
+        # Left zone: '译' orb button
+        left_btn = QRectF(r.left() + 6, r.top() + 5, 36, 36)
+        if self._hover_zone == "expand":
+            p.setBrush(QColor(255, 255, 255, 58))
+        else:
+            p.setBrush(QColor(255, 255, 255, 28))
+        p.setPen(QPen(QColor(255, 255, 255, 95), 1.0))
+        p.drawEllipse(left_btn)
+
         f = QFont("Microsoft YaHei UI")
-        f.setPixelSize(18)
+        f.setPixelSize(16)
         f.setWeight(QFont.Weight.Bold)
         p.setFont(f)
-        p.setPen(QColor(255, 255, 255, 250))
-        p.drawText(r, Qt.AlignmentFlag.AlignCenter, "译")
+        p.setPen(QColor(255, 255, 255, 252))
+        p.drawText(left_btn, Qt.AlignmentFlag.AlignCenter, "译")
 
-        # Live status dot
-        dot_col = QColor("#34D399") if self._running else QColor("#FBBF24")
+        # Live status dot on left button
+        if self._busy:
+            dot_col = QColor("#38BDF8")
+        elif self._running:
+            dot_col = QColor("#34D399")
+        else:
+            dot_col = QColor("#FBBF24")
         p.setBrush(dot_col)
-        p.setPen(QPen(QColor(255, 255, 255, 235), 1.6))
-        p.drawEllipse(QRectF(41, 6, 11, 11))
+        p.setPen(QPen(QColor(255, 255, 255, 235), 1.5))
+        p.drawEllipse(QRectF(left_btn.right() - 9, left_btn.top() - 1, 10, 10))
 
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.RightButton:
-            self.context_menu_requested.emit(event.globalPosition().toPoint())
-            event.accept()
-            return
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._press_global = event.globalPosition().toPoint()
-            self._drag_origin = self._press_global - self.frameGeometry().topLeft()
-            self._moved = False
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
-            event.accept()
+        # Divider hairline
+        mid_x = r.center().x() + 1
+        p.setPen(QPen(QColor(255, 255, 255, 42), 1.0))
+        p.drawLine(int(mid_x), int(r.top() + 11), int(mid_x), int(r.bottom() - 11))
+
+        # Right zone: Dedicated Refresh Button ('↻') with live busy spin!
+        right_btn = QRectF(r.right() - 44, r.top() + 5, 38, 36)
+        if self._busy:
+            p.setBrush(QColor(14, 165, 233, 195))
+            p.setPen(QPen(QColor(186, 230, 253, 210), 1.2))
+        elif self._hover_zone == "refresh":
+            p.setBrush(QColor(56, 189, 248, 125))
+            p.setPen(QPen(QColor(255, 255, 255, 165), 1.1))
+        else:
+            p.setBrush(QColor(255, 255, 255, 24))
+            p.setPen(QPen(QColor(255, 255, 255, 88), 1.0))
+        p.drawRoundedRect(right_btn, 18, 18)
+
+        # Draw crisp animated circular refresh arrow
+        p.save()
+        p.translate(right_btn.center())
+        if self._busy:
+            p.rotate(self._spin_angle)
+        arc_pen = QPen(QColor(255, 255, 255, 245), 2.1)
+        arc_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(arc_pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        arc_rect = QRectF(-8.0, -8.0, 16.0, 16.0)
+        p.drawArc(arc_rect, 40 * 16, 285 * 16)
+        # Arrowhead at top-right of arc
+        p.drawLine(5, -6, 9, -2)
+        p.drawLine(5, -6, 1, -2)
+        p.restore()
 
     def mouseMoveEvent(self, event) -> None:
         if self._drag_origin is not None and event.buttons() & Qt.MouseButton.LeftButton:
@@ -200,18 +292,45 @@ class FloatingGlassOrb(QWidget):
                 self._moved = True
             self.move(cur - self._drag_origin)
             event.accept()
+            return
+        zone = "refresh" if self._is_refresh_zone(event.position().x()) else "expand"
+        if zone != self._hover_zone:
+            self._hover_zone = zone
+            self.update()
+
+    def leaveEvent(self, _event) -> None:
+        if self._hover_zone:
+            self._hover_zone = ""
+            self.update()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.RightButton:
+            self.context_menu_requested.emit(event.globalPosition().toPoint())
+            event.accept()
+            return
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_global = event.globalPosition().toPoint()
+            self._press_local_x = event.position().x()
+            self._drag_origin = self._press_global - self.frameGeometry().topLeft()
+            self._moved = False
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
             was_moved = self._moved
+            local_x = self._press_local_x
             self._drag_origin = None
             self._press_global = None
             if not was_moved:
-                self.clicked.emit()
+                if self._is_refresh_zone(local_x):
+                    self.refresh_clicked.emit()
+                else:
+                    self.clicked.emit()
             else:
-                # Magnetic snap to nearest left or right screen edge
                 from PyQt6.QtGui import QGuiApplication
+
                 scr = QGuiApplication.screenAt(self.geometry().center()) or QGuiApplication.primaryScreen()
                 if scr:
                     avail = scr.availableGeometry()
@@ -223,7 +342,7 @@ class FloatingGlassOrb(QWidget):
 
 
 class FloatingControlBar(QWidget):
-    """Floating iOS Liquid Glass dock allowing one-click language, glass style, target & orb folding."""
+    """Floating iOS Liquid Glass dock with clear Refresh button, live status, language & orb folding."""
 
     toggle_running = pyqtSignal()
     toggle_overlay_visible = pyqtSignal()
@@ -246,7 +365,7 @@ class FloatingControlBar(QWidget):
         self._is_running = False
         self._overlay_visible = True
 
-        self.setWindowTitle("Switch 实时屏幕翻译器 · iOS 液态玻璃版")
+        self.setWindowTitle("全屏实时屏幕翻译器 · iOS 液态玻璃版")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -266,13 +385,12 @@ class FloatingControlBar(QWidget):
         main_lay.setContentsMargins(14, 9, 14, 9)
         main_lay.setSpacing(6)
 
-        # Row 1: Title + primary controls
         row1 = QHBoxLayout()
         row1.setSpacing(7)
 
         self.status_dot = QLabel("●")
         self.status_dot.setStyleSheet("color: #FBBF24; font-size: 12px;")
-        title = QLabel("Switch 液态玻璃翻译")
+        title = QLabel("液态玻璃翻译")
         title.setObjectName("Title")
         row1.addWidget(self.status_dot)
         row1.addWidget(title)
@@ -281,6 +399,11 @@ class FloatingControlBar(QWidget):
         self.run_btn.setObjectName("StartBtn")
         self.run_btn.clicked.connect(self.toggle_running.emit)
         row1.addWidget(self.run_btn)
+
+        self.once_btn = QPushButton("↻ 刷新 (F11)")
+        self.once_btn.setToolTip("立即清除旧译文并重新识别当前画面 (F11)")
+        self.once_btn.clicked.connect(self.force_translate_now.emit)
+        row1.addWidget(self.once_btn)
 
         self.lang_combo = QComboBox()
         for code in LANGUAGE_ORDER:
@@ -308,7 +431,7 @@ class FloatingControlBar(QWidget):
         self.glass_combo = QComboBox()
         self.glass_combo.setToolTip("切换 iOS 透明玻璃风格")
         for code, label in GLASS_THEMES.items():
-            short = {"adaptive": "🫧 自适应玻璃", "light": "❄ 亮透玻璃", "dark": "🌙 深邃玻璃"}.get(code, label)
+            short = {"adaptive": "🫧 自适应", "light": "❄ 亮玻璃", "dark": "🌙 暗玻璃"}.get(code, label)
             self.glass_combo.addItem(short, code)
         gidx = self.glass_combo.findData(settings.glass_theme)
         if gidx >= 0:
@@ -322,18 +445,13 @@ class FloatingControlBar(QWidget):
         self.target_btn.clicked.connect(self._open_target_menu)
         row1.addWidget(self.target_btn)
 
-        self.once_btn = QPushButton("⚡")
-        self.once_btn.setToolTip("立即抓取并翻译当前画面 (F11)")
-        self.once_btn.clicked.connect(self.force_translate_now.emit)
-        row1.addWidget(self.once_btn)
-
         self.vis_btn = QPushButton("👁")
         self.vis_btn.setToolTip("临时隐藏或恢复译文悬浮层 (F9)")
         self.vis_btn.clicked.connect(self.toggle_overlay_visible.emit)
         row1.addWidget(self.vis_btn)
 
-        self.orb_btn = QPushButton("● 悬浮球")
-        self.orb_btn.setToolTip("收起为极简 iOS 玻璃悬浮球，不遮挡游戏")
+        self.orb_btn = QPushButton("● 悬浮窗")
+        self.orb_btn.setToolTip("收起为极简玻璃悬浮挂件（自带独立刷新按钮）")
         self.orb_btn.clicked.connect(self.collapse_to_orb_requested.emit)
         row1.addWidget(self.orb_btn)
 
@@ -356,12 +474,10 @@ class FloatingControlBar(QWidget):
 
         main_lay.addLayout(row1)
 
-        # Row 2: Live telemetry bar
         row2 = QHBoxLayout()
-        self.status_lbl = QLabel("就绪 · 按 F8 开始翻译 · 点击“● 悬浮球”可折叠为极简挂件（拖拽空白处移动）")
+        self.status_lbl = QLabel("就绪 · 切换新页面自动清除旧译文 · 点「↻ 刷新」或按 F11 可随时手动刷新")
         self.status_lbl.setObjectName("Status")
-        row2.addWidget(self.status_lbl)
-        row2.addStretch()
+        row2.addWidget(self.status_lbl, 1)
         main_lay.addLayout(row2)
 
         self.adjustSize()
@@ -394,6 +510,19 @@ class FloatingControlBar(QWidget):
         self.run_btn.style().unpolish(self.run_btn)
         self.run_btn.style().polish(self.run_btn)
 
+    def set_busy_state(self, busy: bool) -> None:
+        if busy:
+            self.once_btn.setText("⏳ 识别中…")
+            self.once_btn.setObjectName("RefreshBusyBtn")
+            self.status_dot.setStyleSheet("color: #38BDF8; font-size: 12px;")
+        else:
+            self.once_btn.setText("↻ 刷新 (F11)")
+            self.once_btn.setObjectName("")
+            dot_col = "#34D399" if self._is_running else "#FBBF24"
+            self.status_dot.setStyleSheet(f"color: {dot_col}; font-size: 12px;")
+        self.once_btn.style().unpolish(self.once_btn)
+        self.once_btn.style().polish(self.once_btn)
+
     def set_overlay_visible_state(self, visible: bool) -> None:
         self._overlay_visible = visible
         self.vis_btn.setText("👁" if visible else "🙈")
@@ -422,11 +551,11 @@ class FloatingControlBar(QWidget):
             """
         )
 
-        act_full = QAction("🖥 全屏识别 (主显示器)", self)
+        act_full = QAction("🖥 全屏任意页面识别", self)
         act_full.triggered.connect(self.select_fullscreen_requested.emit)
         menu.addAction(act_full)
 
-        act_region = QAction("✂ 框选游戏区域 (F10)", self)
+        act_region = QAction("✂ 框选局部区域 (F10)", self)
         act_region.triggered.connect(self.select_region_requested.emit)
         menu.addAction(act_region)
 

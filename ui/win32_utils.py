@@ -93,6 +93,14 @@ def set_exclude_from_capture(hwnd: int, exclude: bool) -> bool:
         return False
 
 
+def get_foreground_hwnd() -> int:
+    """Return HWND of the currently active foreground window (0 if unavailable)."""
+    try:
+        return int(user32.GetForegroundWindow() or 0)
+    except Exception:
+        return 0
+
+
 def get_virtual_screen_rect() -> Tuple[int, int, int, int]:
     """Return full virtual desktop bounding rect (x, y, w, h) in physical pixels."""
     x = user32.GetSystemMetrics(SM_XVIRTUALSCREEN)

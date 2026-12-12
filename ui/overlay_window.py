@@ -106,6 +106,11 @@ class TranslationOverlayWindow(QWidget):
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
+        # Explicit alpha clear prevents any Windows layered-window ghosting / badge stacking!
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        painter.fillRect(self.rect(), Qt.GlobalColor.transparent)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
@@ -196,20 +201,20 @@ class TranslationOverlayWindow(QWidget):
             font.setWeight(QFont.Weight.DemiBold)
             painter.setFont(font)
 
-            pad_x = max(8.0, px_size * 0.48)
-            inner = br.adjusted(pad_x, 1.5, -pad_x * 0.7, -1.5)
+            pad_x = max(6.0, px_size * 0.36)
+            inner = br.adjusted(pad_x, 1.5, -pad_x, -1.5)
             display_text = "\n".join(item.wrapped_lines)
 
             if not use_light:
                 painter.setPen(QColor(0, 0, 0, 125))
                 painter.drawText(
                     inner.translated(0.0, 1.0),
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    Qt.AlignmentFlag.AlignCenter,
                     display_text,
                 )
             painter.setPen(text_col)
             painter.drawText(
                 inner,
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                Qt.AlignmentFlag.AlignCenter,
                 display_text,
             )
