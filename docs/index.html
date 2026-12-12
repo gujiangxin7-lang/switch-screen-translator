@@ -1,0 +1,1380 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Switch 实时屏幕翻译 · iOS 液态玻璃版</title>
+  <style>
+    :root {
+      --glass-blur: 22px;
+      --badge-alpha: 0.74;
+      --ios-font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+      --spring: cubic-bezier(0.32, 1.25, 0.45, 1);
+      --smooth: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      font-family: var(--ios-font);
+      background: #070b14;
+      color: #f8fafc;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #appRoot {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(60% 55% at 18% 20%, rgba(56, 189, 248, 0.24), transparent 70%),
+        radial-gradient(50% 50% at 82% 24%, rgba(168, 85, 247, 0.20), transparent 70%),
+        radial-gradient(55% 60% at 50% 88%, rgba(16, 185, 129, 0.16), transparent 72%),
+        linear-gradient(160deg, #0b1020 0%, #070b14 100%);
+    }
+    #appRoot.has-media { background: #05070d; }
+
+    #stageBox {
+      position: relative;
+      display: none;
+      max-width: 100vw;
+      max-height: 100vh;
+      line-height: 0;
+    }
+    #stageBox.visible { display: inline-block; }
+    #liveVideo, #previewImg {
+      display: block;
+      max-width: 100vw;
+      max-height: 100vh;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      user-select: none;
+    }
+
+    #overlayLayer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      transition: opacity 0.22s var(--smooth);
+    }
+    #overlayLayer.hidden { opacity: 0; }
+
+    .src-box {
+      position: absolute;
+      border-radius: 6px;
+      pointer-events: none;
+      border: 1.5px solid rgba(255, 255, 255, 0.55);
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
+    }
+    .src-box.light-bg { border-color: rgba(14, 165, 233, 0.45); box-shadow: none; }
+
+    /* iOS 26 Liquid Glass Translation Pills */
+    .zh-badge {
+      position: absolute;
+      display: flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 12px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      line-height: 1.26;
+      white-space: pre-wrap;
+      word-break: break-word;
+      pointer-events: auto;
+      cursor: pointer;
+      backdrop-filter: blur(var(--glass-blur)) saturate(195%);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(195%);
+      transition: transform 0.22s var(--spring), opacity 0.2s ease;
+      animation: badgeIn 0.22s var(--smooth) both;
+      overflow: hidden;
+    }
+    @keyframes badgeIn {
+      from { opacity: 0; transform: scale(0.95) translateY(2px); }
+      to   { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    .zh-badge::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      background: linear-gradient(180deg, rgba(255,255,255,0.34) 0%, rgba(255,255,255,0.06) 44%, transparent 100%);
+    }
+    .zh-badge.glass-light {
+      background: rgba(255, 255, 255, calc(var(--badge-alpha) * 0.86));
+      color: #1d1d1f;
+      border: 1px solid rgba(255, 255, 255, 0.86);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.92),
+        inset 0 -0.5px 0 rgba(15, 23, 42, 0.08),
+        0 6px 20px rgba(15, 23, 42, 0.14),
+        0 1px 3px rgba(15, 23, 42, 0.08);
+      text-shadow: 0 0.5px 0 rgba(255, 255, 255, 0.7);
+    }
+    .zh-badge.glass-dark {
+      background: rgba(18, 22, 32, calc(var(--badge-alpha) * 0.78));
+      color: rgba(255, 255, 255, 0.97);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.34),
+        inset 0 -0.5px 0 rgba(255, 255, 255, 0.08),
+        0 8px 26px rgba(0, 0, 0, 0.38),
+        0 2px 6px rgba(0, 0, 0, 0.22);
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+    }
+    .zh-badge.glass-dark::before {
+      background: linear-gradient(180deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.03) 45%, transparent 100%);
+    }
+    .zh-badge:hover { transform: scale(1.03); z-index: 30; }
+
+    /* Shared Frosted Glass Container */
+    .ios-glass-surface {
+      background: linear-gradient(145deg, rgba(30, 38, 56, 0.60) 0%, rgba(16, 22, 36, 0.54) 100%);
+      backdrop-filter: blur(34px) saturate(200%);
+      -webkit-backdrop-filter: blur(34px) saturate(200%);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.36),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+        0 20px 50px rgba(0, 0, 0, 0.42),
+        0 4px 16px rgba(0, 0, 0, 0.24);
+    }
+
+    /* Welcome Glass Card */
+    #emptyState {
+      position: relative;
+      z-index: 10;
+      width: min(560px, calc(100vw - 32px));
+      padding: 32px 28px 26px;
+      border-radius: 28px;
+      text-align: center;
+    }
+    .welcome-orb {
+      width: 66px; height: 66px; margin: 0 auto 14px; border-radius: 22px;
+      background: linear-gradient(145deg, rgba(255,255,255,0.34), rgba(56,189,248,0.34));
+      border: 1px solid rgba(255,255,255,0.48);
+      box-shadow: inset 0 1.5px 1px rgba(255,255,255,0.6), 0 12px 28px rgba(14,165,233,0.28);
+      display: grid; place-items: center; font-size: 28px; font-weight: 800; color: #fff;
+    }
+    #emptyState h1 { font-size: 21px; font-weight: 700; margin-bottom: 10px; }
+    #emptyState p {
+      font-size: 13.5px; color: rgba(241, 245, 249, 0.78); line-height: 1.72; margin-bottom: 20px;
+    }
+    .welcome-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
+    .ios-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: rgba(255, 255, 255, 0.13);
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(18px);
+      transition: transform 0.16s var(--spring), background 0.16s ease, border-color 0.16s ease;
+    }
+    .ios-btn:hover { background: rgba(255, 255, 255, 0.22); border-color: rgba(255, 255, 255, 0.42); transform: translateY(-1px); }
+    .ios-btn:active { transform: scale(0.96); }
+    .ios-btn.primary {
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.90), rgba(59, 130, 246, 0.88));
+      border-color: rgba(186, 230, 253, 0.58);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.45), 0 8px 22px rgba(14, 165, 233, 0.34);
+    }
+    .lang-chips { margin-top: 18px; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+    .lang-chip {
+      font-size: 11.5px; color: rgba(255,255,255,0.88);
+      background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.16);
+      padding: 4px 10px; border-radius: 999px;
+    }
+    .welcome-note {
+      margin-top: 14px; font-size: 11.5px; color: rgba(186, 230, 253, 0.82);
+    }
+
+    /* 1. Draggable iOS AssistiveTouch Floating Orb */
+    #floatingOrb {
+      position: fixed;
+      right: 22px; bottom: 26px;
+      width: 58px; height: 58px;
+      border-radius: 50%;
+      z-index: 90;
+      cursor: grab; user-select: none; touch-action: none;
+      display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(circle at 30% 26%, rgba(255,255,255,0.52) 0%, rgba(255,255,255,0.16) 44%, rgba(15,23,42,0.44) 100%);
+      backdrop-filter: blur(28px) saturate(210%);
+      -webkit-backdrop-filter: blur(28px) saturate(210%);
+      border: 1.5px solid rgba(255, 255, 255, 0.48);
+      box-shadow:
+        inset 0 2px 3px rgba(255,255,255,0.65),
+        inset 0 -3px 6px rgba(0,0,0,0.25),
+        0 12px 32px rgba(0,0,0,0.42);
+      transition: transform 0.25s var(--spring), opacity 0.35s ease, box-shadow 0.25s ease;
+    }
+    #floatingOrb.dragging { cursor: grabbing; transition: none; transform: scale(1.08); }
+    #floatingOrb.idle-dim { opacity: 0.62; }
+    #floatingOrb:hover { opacity: 1 !important; transform: scale(1.06); }
+    #floatingOrb.hidden { display: none; }
+    .orb-inner-ring {
+      width: 40px; height: 40px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.44), rgba(255,255,255,0.10));
+      border: 1px solid rgba(255,255,255,0.46);
+      display: grid; place-items: center;
+      font-size: 18px; font-weight: 800; color: #fff;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.45);
+    }
+    .orb-status-dot {
+      position: absolute; top: 4px; right: 4px;
+      width: 12px; height: 12px; border-radius: 50%;
+      background: #94a3b8;
+      border: 2px solid rgba(255,255,255,0.88);
+    }
+    .orb-status-dot.live { background: #34d399; box-shadow: 0 0 10px #34d399; }
+    .orb-status-dot.busy { background: #38bdf8; box-shadow: 0 0 12px #38bdf8; animation: pulseDot 0.9s infinite; }
+    @keyframes pulseDot { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.26); } }
+    .orb-count {
+      position: absolute; bottom: -3px; left: 50%; transform: translateX(-50%);
+      background: rgba(15,23,42,0.78); border: 1px solid rgba(255,255,255,0.35);
+      backdrop-filter: blur(12px); color: #fff; font-size: 10px; font-weight: 700;
+      padding: 1px 6px; border-radius: 999px; display: none; white-space: nowrap;
+    }
+    .orb-count.show { display: block; }
+
+    /* 2. Dynamic Island Glass Capsule Widget */
+    #glassPillWidget {
+      position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+      z-index: 88; display: none; align-items: center; gap: 6px;
+      padding: 6px 10px; border-radius: 999px; user-select: none; cursor: grab;
+      transition: opacity 0.3s ease;
+    }
+    #glassPillWidget.visible { display: flex; }
+    #glassPillWidget.idle-dim { opacity: 0.68; }
+    #glassPillWidget:hover { opacity: 1 !important; }
+    .pill-dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; margin-left: 4px; }
+    .pill-dot.live { background: #34d399; box-shadow: 0 0 8px #34d399; }
+    .pill-dot.busy { background: #38bdf8; box-shadow: 0 0 8px #38bdf8; }
+    .pill-stat { font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.94); padding: 0 6px 0 2px; white-space: nowrap; }
+    .pill-icon-btn {
+      border: none; background: rgba(255,255,255,0.12); color: #fff;
+      height: 28px; padding: 0 10px; border-radius: 999px;
+      font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .pill-icon-btn:hover { background: rgba(255,255,255,0.25); }
+    .pill-icon-btn.accent { background: rgba(14, 165, 233, 0.74); }
+
+    /* 3. Spring-Animated iOS Glass Control Center Popover */
+    #glassPopover {
+      position: fixed; z-index: 95; width: 352px; max-height: calc(100vh - 34px);
+      overflow-y: auto; border-radius: 26px; padding: 16px;
+      opacity: 0; pointer-events: none; transform: scale(0.88) translateY(8px);
+      transition: opacity 0.22s var(--smooth), transform 0.28s var(--spring);
+      scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.25) transparent;
+    }
+    #glassPopover.open { opacity: 1; pointer-events: auto; transform: scale(1) translateY(0); }
+
+    .pop-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .pop-title { font-size: 14.5px; font-weight: 700; }
+    .pop-sub { font-size: 11px; color: rgba(255,255,255,0.68); margin-top: 2px; }
+    .icon-circle {
+      width: 30px; height: 30px; border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.11);
+      color: #fff; font-size: 13px; cursor: pointer; display: grid; place-items: center;
+    }
+    .icon-circle:hover { background: rgba(255,255,255,0.24); }
+
+    .quick-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+    .cc-tile {
+      border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.10);
+      color: #fff; border-radius: 16px; padding: 10px 11px; text-align: left;
+      cursor: pointer; font-family: inherit; display: flex; align-items: center; gap: 8px;
+      transition: background 0.16s ease, transform 0.14s var(--spring);
+    }
+    .cc-tile:hover { background: rgba(255,255,255,0.19); }
+    .cc-tile:active { transform: scale(0.96); }
+    .cc-tile.primary {
+      background: linear-gradient(135deg, rgba(14,165,233,0.75), rgba(59,130,246,0.72));
+      border-color: rgba(186,230,253,0.45);
+    }
+    .cc-tile.active-on { background: rgba(52,211,153,0.28); border-color: rgba(110,231,183,0.55); }
+    .cc-tile.danger { background: rgba(239,68,68,0.64); border-color: rgba(254,202,202,0.42); }
+    .cc-ico { font-size: 16px; line-height: 1; }
+    .cc-lbl { font-size: 12.2px; font-weight: 600; }
+    .cc-hint { font-size: 10px; color: rgba(255,255,255,0.66); margin-top: 1px; }
+
+    .glass-card {
+      background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 18px; padding: 11px 12px; margin-bottom: 10px;
+    }
+    .field-label {
+      font-size: 11.5px; font-weight: 600; color: rgba(255,255,255,0.70);
+      margin-bottom: 7px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .seg-group {
+      display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px;
+      background: rgba(0,0,0,0.24); padding: 3px; border-radius: 12px;
+      border: 1px solid rgba(255,255,255,0.10);
+    }
+    .seg-btn {
+      border: none; background: transparent; color: rgba(255,255,255,0.72);
+      font-family: inherit; font-size: 11.8px; font-weight: 600;
+      padding: 6px 4px; border-radius: 9px; cursor: pointer;
+    }
+    .seg-btn.active {
+      background: rgba(255,255,255,0.24); color: #fff;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 2px 8px rgba(0,0,0,0.2);
+    }
+    .ios-select, .ios-input {
+      width: 100%; background: rgba(0,0,0,0.26); color: #fff;
+      border: 1px solid rgba(255,255,255,0.18); border-radius: 12px;
+      padding: 8px 10px; font-family: inherit; font-size: 12.5px; outline: none; margin-bottom: 7px;
+    }
+    .ios-select:last-child, .ios-input:last-child { margin-bottom: 0; }
+    .ios-select option { background: #0f172a; color: #f8fafc; }
+
+    .slider-item { margin-bottom: 9px; }
+    .slider-item:last-child { margin-bottom: 0; }
+    .ios-range {
+      -webkit-appearance: none; appearance: none; width: 100%; height: 6px;
+      border-radius: 999px; background: rgba(255,255,255,0.18); outline: none;
+    }
+    .ios-range::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none; width: 18px; height: 18px;
+      border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.35); cursor: pointer;
+    }
+
+    .switch-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 5px 0; font-size: 12.5px; color: rgba(255,255,255,0.92); cursor: pointer;
+    }
+    .ios-switch { position: relative; width: 40px; height: 22px; flex-shrink: 0; }
+    .ios-switch input { opacity: 0; width: 0; height: 0; }
+    .ios-switch-track {
+      position: absolute; inset: 0; background: rgba(255,255,255,0.20);
+      border-radius: 999px; transition: background 0.2s ease;
+    }
+    .ios-switch-track::after {
+      content: ""; position: absolute; top: 2px; left: 2px;
+      width: 18px; height: 18px; border-radius: 50%; background: #fff;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3); transition: transform 0.2s var(--spring);
+    }
+    .ios-switch input:checked + .ios-switch-track { background: #34d399; }
+    .ios-switch input:checked + .ios-switch-track::after { transform: translateX(18px); }
+
+    .pop-footer { display: flex; gap: 8px; }
+    .pop-footer .ios-btn { flex: 1; padding: 8px 10px; font-size: 12px; }
+
+    /* 4. Frosted Glass Transcript Drawer */
+    #historyDrawer {
+      position: fixed; top: 18px; left: 18px; width: 310px; max-height: calc(100vh - 36px);
+      border-radius: 24px; z-index: 92; display: flex; flex-direction: column;
+      opacity: 0; pointer-events: none; transform: translateX(-20px) scale(0.96);
+      transition: opacity 0.22s var(--smooth), transform 0.28s var(--spring);
+    }
+    #historyDrawer.open { opacity: 1; pointer-events: auto; transform: translateX(0) scale(1); }
+    .drawer-head {
+      padding: 14px 16px 10px; display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid rgba(255,255,255,0.12); font-size: 13.5px; font-weight: 700;
+    }
+    #historyList {
+      padding: 10px 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+      max-height: calc(100vh - 110px);
+    }
+    .hist-item {
+      background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 14px; padding: 9px 11px; cursor: pointer;
+    }
+    .hist-item:hover { background: rgba(255,255,255,0.17); }
+    .hist-src { font-size: 11px; color: rgba(255,255,255,0.62); margin-bottom: 3px; word-break: break-all; }
+    .hist-zh { font-size: 13.5px; color: #fff; font-weight: 600; }
+
+    /* Progress pill while loading local WASM OCR model on first visit */
+    #modelBanner {
+      position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+      padding: 8px 18px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+      display: none; align-items: center; gap: 8px; z-index: 110;
+    }
+    #modelBanner.show { display: flex; }
+
+    #toast {
+      position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%) translateY(8px);
+      padding: 9px 18px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+      opacity: 0; pointer-events: none; transition: opacity 0.2s ease, transform 0.24s var(--spring);
+      z-index: 120;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    #llmConfigBox { display: none; margin-top: 8px; }
+    #llmConfigBox.show { display: block; }
+  </style>
+</head>
+<body>
+  <div id="appRoot">
+    <!-- Idle iOS Liquid-Glass Welcome Card -->
+    <div id="emptyState" class="ios-glass-surface">
+      <div class="welcome-orb">译</div>
+      <h1>Switch 实时屏幕翻译 · iOS 液态玻璃版</h1>
+      <p>
+        <b>无需安装软件、免翻墙直开即用！</b><br/>
+        点击授权读取你的 Switch 采集窗口或电脑屏幕，浏览器本地 WASM 引擎实时识别外文，并以 <b>iOS 自适应透明毛玻璃</b> 紧贴原文下方/旁边显示简体中文。<br/>
+        支持右下角 <b>可拖拽悬浮球</b>、<b>灵动胶囊</b> 以及 <b>独立桌面置顶悬浮窗（画中画）</b>。
+      </p>
+      <div class="welcome-actions">
+        <button id="welcomeShare" class="ios-btn primary">📺 授权读取屏幕并实时翻译</button>
+        <button id="welcomePip" class="ios-btn">🪟 弹出桌面置顶悬浮窗</button>
+        <button id="welcomeUpload" class="ios-btn">🖼 拖入 / 上传截图测试</button>
+      </div>
+      <div class="lang-chips">
+        <span class="lang-chip">日语</span>
+        <span class="lang-chip">英语</span>
+        <span class="lang-chip">西班牙语</span>
+        <span class="lang-chip">俄语</span>
+        <span class="lang-chip">韩语</span>
+        <span class="lang-chip">葡萄牙语</span>
+        <span class="lang-chip">法语</span>
+      </div>
+      <div class="welcome-note">
+        纯前端开源项目（PP-OCRv5/v4 WASM 本地识别 · 画面不上传服务器 · 首次加载识别模型约 5~13MB 并自动离线缓存）
+      </div>
+    </div>
+
+    <!-- Full-bleed Game Canvas & Glass Overlay -->
+    <div id="stageBox">
+      <video id="liveVideo" autoplay playsinline muted style="display:none;"></video>
+      <img id="previewImg" alt="Switch 游戏画面" style="display:none;" />
+      <div id="overlayLayer"></div>
+    </div>
+
+    <input id="fileInput" type="file" accept="image/*" style="display:none;" />
+    <canvas id="captureCanvas" style="display:none;"></canvas>
+    <canvas id="diffCanvas" width="160" height="90" style="display:none;"></canvas>
+
+    <!-- Model Loading Pill -->
+    <div id="modelBanner" class="ios-glass-surface">
+      <span class="orb-status-dot busy" style="position:static; width:10px; height:10px; border-width:1.5px;"></span>
+      <span id="modelBannerText">正在初始化本地识别模型…</span>
+    </div>
+
+    <!-- 1. Draggable iOS AssistiveTouch Floating Orb -->
+    <div id="floatingOrb" title="点击展开透明玻璃控制台 · 拖拽可停靠边缘">
+      <div class="orb-inner-ring">译</div>
+      <span id="orbDot" class="orb-status-dot"></span>
+      <span id="orbCount" class="orb-count">0</span>
+    </div>
+
+    <!-- 2. Dynamic Island Glass Capsule Widget -->
+    <div id="glassPillWidget" class="ios-glass-surface">
+      <span id="pillDot" class="pill-dot"></span>
+      <span id="pillStatus" class="pill-stat">就绪</span>
+      <button id="pillVisBtn" class="pill-icon-btn" title="隐藏/显示译文">👁 译文</button>
+      <button id="pillPipBtn" class="pill-icon-btn" title="打开桌面置顶悬浮窗">🪟 悬浮窗</button>
+      <button id="pillMenuBtn" class="pill-icon-btn accent" title="展开玻璃控制台">⚙ 控制</button>
+      <button id="pillToOrbBtn" class="pill-icon-btn" title="收起为悬浮球">● 球</button>
+    </div>
+
+    <!-- 3. Spring-Animated iOS Control Center Glass Popover -->
+    <div id="glassPopover" class="ios-glass-surface">
+      <div class="pop-header">
+        <div>
+          <div class="pop-title">Switch 液态玻璃翻译</div>
+          <div id="popStatusText" class="pop-sub">纯浏览器端运行 · 无需后端服务</div>
+        </div>
+        <button id="btnClosePop" class="icon-circle" title="收起">✕</button>
+      </div>
+
+      <div class="quick-grid">
+        <button id="btnShare" class="cc-tile primary">
+          <span class="cc-ico">📺</span>
+          <div>
+            <div class="cc-lbl" id="shareLbl">授权读取屏幕</div>
+            <div class="cc-hint" id="shareHint">选择 Switch 窗口</div>
+          </div>
+        </button>
+        <button id="btnPip" class="cc-tile">
+          <span class="cc-ico">🪟</span>
+          <div>
+            <div class="cc-lbl">桌面置顶悬浮窗</div>
+            <div class="cc-hint">浮在游戏窗口上</div>
+          </div>
+        </button>
+        <button id="btnToggleVis" class="cc-tile active-on">
+          <span class="cc-ico">👁</span>
+          <div>
+            <div class="cc-lbl" id="visLbl">译文已开启</div>
+            <div class="cc-hint">点击临时隐藏</div>
+          </div>
+        </button>
+        <button id="btnFullscreen" class="cc-tile">
+          <span class="cc-ico">⛶</span>
+          <div>
+            <div class="cc-lbl">全屏沉浸</div>
+            <div class="cc-hint">保留玻璃悬浮球</div>
+          </div>
+        </button>
+      </div>
+
+      <div class="glass-card">
+        <div class="field-label"><span>识别源语言（7 大主流语种）</span></div>
+        <select id="selLang" class="ios-select">
+          <option value="auto_ja_en" selected>日英混合 (Switch推荐)</option>
+          <option value="ja">日语 (日本語)</option>
+          <option value="en">英语 (English)</option>
+          <option value="es">西班牙语 (Español)</option>
+          <option value="ru">俄语 (Русский)</option>
+          <option value="ko">韩语 (한국어)</option>
+          <option value="pt">葡萄牙语 (Português)</option>
+          <option value="fr">法语 (Français)</option>
+          <option value="latin_multi">欧美多语自动 (英/西/葡/法)</option>
+        </select>
+
+        <div class="field-label" style="margin-top:6px;"><span>翻译引擎（国内免翻墙优先）</span></div>
+        <select id="selEngine" class="ios-select">
+          <option value="auto" selected>智能自动 (浏览器离线 → MyMemory直连 → 谷歌)</option>
+          <option value="chrome">浏览器内置离线翻译 (Chrome/Edge 极速无网)</option>
+          <option value="mymemory">MyMemory 免费直连 (国内免翻墙)</option>
+          <option value="google">Google 翻译 (代理环境最快)</option>
+          <option value="openai">国内 AI 大模型 (DeepSeek / 智谱GLM / 通义千问)</option>
+        </select>
+
+        <div id="llmConfigBox">
+          <input id="inpLlmUrl" class="ios-input" placeholder="API 地址（如 https://api.deepseek.com/v1）" />
+          <input id="inpLlmKey" class="ios-input" type="password" placeholder="输入 API Key" />
+          <input id="inpLlmModel" class="ios-input" placeholder="模型名称（如 deepseek-chat / glm-4-flash）" />
+        </div>
+      </div>
+
+      <div class="glass-card">
+        <div class="field-label"><span>译文定位位置</span></div>
+        <div class="seg-group" id="segPlacement">
+          <button class="seg-btn active" data-val="smart">智能避让</button>
+          <button class="seg-btn" data-val="below">紧贴下方</button>
+          <button class="seg-btn" data-val="beside">紧贴右侧</button>
+          <button class="seg-btn" data-val="overlay">覆盖原文</button>
+        </div>
+
+        <div class="field-label" style="margin-top:10px;"><span>iOS 透明玻璃风格</span></div>
+        <div class="seg-group" id="segGlass">
+          <button class="seg-btn active" data-val="adaptive">自适应玻璃</button>
+          <button class="seg-btn" data-val="light">亮透冰晶</button>
+          <button class="seg-btn" data-val="dark">深邃暗玻</button>
+        </div>
+
+        <div class="field-label" style="margin-top:10px;"><span>挂件形态</span></div>
+        <div class="seg-group" id="segWidget">
+          <button class="seg-btn active" data-val="orb">悬浮球 (吸附边缘)</button>
+          <button class="seg-btn" data-val="pill">顶部灵动胶囊</button>
+        </div>
+      </div>
+
+      <div class="glass-card">
+        <div class="slider-item">
+          <div class="field-label"><span>译文字号</span><span id="lblFont">100%</span></div>
+          <input id="rngFont" class="ios-range" type="range" min="70" max="150" value="100" />
+        </div>
+        <div class="slider-item">
+          <div class="field-label"><span>玻璃透光度</span><span id="lblOpacity">74%</span></div>
+          <input id="rngOpacity" class="ios-range" type="range" min="38" max="95" value="74" />
+        </div>
+        <div class="slider-item">
+          <div class="field-label"><span>毛玻璃模糊度</span><span id="lblBlur">22px</span></div>
+          <input id="rngBlur" class="ios-range" type="range" min="6" max="38" value="22" />
+        </div>
+        <div class="slider-item">
+          <div class="field-label"><span>画面检测间隔</span><span id="lblInterval">650ms</span></div>
+          <input id="rngInterval" class="ios-range" type="range" min="350" max="2200" step="50" value="650" />
+        </div>
+
+        <label class="switch-row" style="margin-top:6px;">
+          <span>智能合并对话框多行</span>
+          <span class="ios-switch"><input id="chkMerge" type="checkbox" checked /><span class="ios-switch-track"></span></span>
+        </label>
+        <label class="switch-row">
+          <span>过滤日语振假名小字</span>
+          <span class="ios-switch"><input id="chkFurigana" type="checkbox" checked /><span class="ios-switch-track"></span></span>
+        </label>
+        <label class="switch-row">
+          <span>显示外文轻定位框</span>
+          <span class="ios-switch"><input id="chkSourceBox" type="checkbox" /><span class="ios-switch-track"></span></span>
+        </label>
+      </div>
+
+      <div class="pop-footer">
+        <button id="btnUpload" class="ios-btn">🖼 测截图</button>
+        <button id="btnNow" class="ios-btn">⚡ 立即译</button>
+        <button id="btnHistory" class="ios-btn">📜 记录</button>
+      </div>
+    </div>
+
+    <!-- 4. Collapsible Frosted Glass History Drawer -->
+    <div id="historyDrawer" class="ios-glass-surface">
+      <div class="drawer-head">
+        <span>实时译文记录（点击复制）</span>
+        <div style="display:flex; gap:6px;">
+          <button id="btnClearHist" class="icon-circle" title="清空记录" style="width:auto; padding:0 10px; border-radius:999px; font-size:11px;">清空</button>
+          <button id="btnCloseHist" class="icon-circle" title="关闭">✕</button>
+        </div>
+      </div>
+      <div id="historyList"></div>
+    </div>
+
+    <div id="toast" class="ios-glass-surface"></div>
+  </div>
+
+  <script type="module">
+    import { computeLayout } from "./js/layout.js";
+    import { BrowserTranslator } from "./js/translator.js";
+
+    const appRoot = document.getElementById("appRoot");
+    const emptyState = document.getElementById("emptyState");
+    const stageBox = document.getElementById("stageBox");
+    const liveVideo = document.getElementById("liveVideo");
+    const previewImg = document.getElementById("previewImg");
+    const overlayLayer = document.getElementById("overlayLayer");
+    const fileInput = document.getElementById("fileInput");
+    const captureCanvas = document.getElementById("captureCanvas");
+    const diffCanvas = document.getElementById("diffCanvas");
+
+    const modelBanner = document.getElementById("modelBanner");
+    const modelBannerText = document.getElementById("modelBannerText");
+    const floatingOrb = document.getElementById("floatingOrb");
+    const orbDot = document.getElementById("orbDot");
+    const orbCount = document.getElementById("orbCount");
+    const glassPillWidget = document.getElementById("glassPillWidget");
+    const pillDot = document.getElementById("pillDot");
+    const pillStatus = document.getElementById("pillStatus");
+    const glassPopover = document.getElementById("glassPopover");
+    const popStatusText = document.getElementById("popStatusText");
+    const historyDrawer = document.getElementById("historyDrawer");
+    const historyList = document.getElementById("historyList");
+
+    const selLang = document.getElementById("selLang");
+    const selEngine = document.getElementById("selEngine");
+    const llmConfigBox = document.getElementById("llmConfigBox");
+    const inpLlmUrl = document.getElementById("inpLlmUrl");
+    const inpLlmKey = document.getElementById("inpLlmKey");
+    const inpLlmModel = document.getElementById("inpLlmModel");
+    const rngFont = document.getElementById("rngFont");
+    const rngOpacity = document.getElementById("rngOpacity");
+    const rngBlur = document.getElementById("rngBlur");
+    const rngInterval = document.getElementById("rngInterval");
+    const chkMerge = document.getElementById("chkMerge");
+    const chkFurigana = document.getElementById("chkFurigana");
+    const chkSourceBox = document.getElementById("chkSourceBox");
+
+    const translator = new BrowserTranslator();
+    const ocrWorker = new Worker("./js/ocr-worker.js");
+    const pendingOcr = new Map();
+    let ocrSeq = 0;
+
+    let placementMode = "smart";
+    let glassTheme = "adaptive";
+    let widgetMode = "orb";
+    let overlayVisible = true;
+    let popoverOpen = false;
+    let mediaStream = null;
+    let loopTimer = null;
+    let inFlight = false;
+    let prevThumb = null;
+    let lastOcrTime = 0;
+    let lastResult = null;
+    let currentImageEl = null;
+    let mode = "idle"; // 'live' | 'image' | 'idle'
+    let idleTimer = null;
+    let pipWindow = null;
+
+    // Load saved LLM config
+    try {
+      const savedLlm = JSON.parse(localStorage.getItem("switch_glass_llm_v1") || "{}");
+      inpLlmUrl.value = savedLlm.baseUrl || "https://api.deepseek.com/v1";
+      inpLlmKey.value = savedLlm.apiKey || "";
+      inpLlmModel.value = savedLlm.model || "deepseek-chat";
+    } catch {}
+
+    function saveLlmConfig() {
+      try {
+        localStorage.setItem("switch_glass_llm_v1", JSON.stringify({
+          baseUrl: inpLlmUrl.value.trim(),
+          apiKey: inpLlmKey.value.trim(),
+          model: inpLlmModel.value.trim(),
+        }));
+      } catch {}
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 2000);
+    }
+
+    function showModelProgress(text) {
+      if (!text) {
+        modelBanner.classList.remove("show");
+        return;
+      }
+      modelBannerText.textContent = text;
+      modelBanner.classList.add("show");
+    }
+
+    function bumpWidgetActivity() {
+      floatingOrb.classList.remove("idle-dim");
+      glassPillWidget.classList.remove("idle-dim");
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        if (!popoverOpen) {
+          floatingOrb.classList.add("idle-dim");
+          glassPillWidget.classList.add("idle-dim");
+        }
+      }, 4200);
+    }
+
+    function setStatus(shortText, fullText, state = "") {
+      popStatusText.textContent = fullText || shortText;
+      pillStatus.textContent = shortText;
+      orbDot.className = "orb-status-dot" + (state ? " " + state : "");
+      pillDot.className = "pill-dot" + (state ? " " + state : "");
+    }
+
+    ocrWorker.onmessage = (ev) => {
+      const msg = ev.data;
+      if (msg.type === "progress") {
+        showModelProgress(msg.text);
+        setStatus("加载模型…", msg.text, "busy");
+        return;
+      }
+      if (msg.type === "ready") {
+        showModelProgress("");
+        return;
+      }
+      if (msg.type === "result") {
+        showModelProgress("");
+        const resolver = pendingOcr.get(msg.id);
+        if (resolver) {
+          pendingOcr.delete(msg.id);
+          resolver.resolve(msg);
+        }
+        return;
+      }
+      if (msg.type === "error") {
+        showModelProgress("");
+        const resolver = pendingOcr.get(msg.id);
+        if (resolver) {
+          pendingOcr.delete(msg.id);
+          resolver.reject(new Error(msg.message));
+        }
+      }
+    };
+
+    function runWorkerOCR(bitmap, options) {
+      const id = ++ocrSeq;
+      return new Promise((resolve, reject) => {
+        pendingOcr.set(id, { resolve, reject });
+        ocrWorker.postMessage({ type: "ocr", id, bitmap, options }, [bitmap]);
+      });
+    }
+
+    function setupSegmented(containerId, onChange) {
+      const box = document.getElementById(containerId);
+      box.querySelectorAll(".seg-btn").forEach((btn) => {
+        btn.onclick = () => {
+          box.querySelectorAll(".seg-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          onChange(btn.dataset.val);
+        };
+      });
+    }
+
+    function setSegmentedValue(containerId, val) {
+      const box = document.getElementById(containerId);
+      box.querySelectorAll(".seg-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.val === val);
+      });
+    }
+
+    function syncStyleVars() {
+      document.getElementById("lblFont").textContent = rngFont.value + "%";
+      document.getElementById("lblOpacity").textContent = rngOpacity.value + "%";
+      document.getElementById("lblBlur").textContent = rngBlur.value + "px";
+      document.getElementById("lblInterval").textContent = rngInterval.value + "ms";
+      document.documentElement.style.setProperty("--badge-alpha", (parseInt(rngOpacity.value, 10) / 100).toFixed(2));
+      document.documentElement.style.setProperty("--glass-blur", rngBlur.value + "px");
+    }
+
+    function positionPopover() {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const pw = 352;
+      const ph = Math.min(glassPopover.scrollHeight || 600, vh - 34);
+      if (widgetMode === "pill") {
+        const rect = glassPillWidget.getBoundingClientRect();
+        const left = Math.max(14, Math.min(vw - pw - 14, rect.left + rect.width / 2 - pw / 2));
+        const top = Math.min(vh - ph - 14, rect.bottom + 10);
+        glassPopover.style.left = left + "px";
+        glassPopover.style.top = Math.max(14, top) + "px";
+        return;
+      }
+      const orb = floatingOrb.getBoundingClientRect();
+      let left = (orb.left + orb.width / 2 > vw / 2) ? (orb.left - pw - 14) : (orb.right + 14);
+      left = Math.max(14, Math.min(vw - pw - 14, left));
+      let top = orb.top + orb.height / 2 - ph / 2;
+      top = Math.max(14, Math.min(vh - ph - 14, top));
+      glassPopover.style.left = left + "px";
+      glassPopover.style.top = top + "px";
+    }
+
+    function setPopoverOpen(open) {
+      popoverOpen = open;
+      if (open) {
+        positionPopover();
+        glassPopover.classList.add("open");
+      } else {
+        glassPopover.classList.remove("open");
+      }
+      bumpWidgetActivity();
+    }
+
+    function setWidgetMode(next) {
+      widgetMode = next;
+      setSegmentedValue("segWidget", next);
+      floatingOrb.classList.toggle("hidden", next === "pill");
+      glassPillWidget.classList.toggle("visible", next === "pill");
+      if (popoverOpen) positionPopover();
+      bumpWidgetActivity();
+    }
+
+    /* Draggable AssistiveTouch Floating Orb with Edge Snapping */
+    (function initDraggableOrb() {
+      let dragging = false, moved = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
+      floatingOrb.addEventListener("pointerdown", (e) => {
+        dragging = true; moved = false;
+        floatingOrb.setPointerCapture(e.pointerId);
+        const rect = floatingOrb.getBoundingClientRect();
+        startX = e.clientX; startY = e.clientY;
+        origLeft = rect.left; origTop = rect.top;
+        floatingOrb.style.right = "auto"; floatingOrb.style.bottom = "auto";
+        floatingOrb.style.left = origLeft + "px"; floatingOrb.style.top = origTop + "px";
+        floatingOrb.classList.add("dragging");
+        bumpWidgetActivity();
+      });
+      floatingOrb.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - startX, dy = e.clientY - startY;
+        if (Math.hypot(dx, dy) > 5) moved = true;
+        const nx = Math.max(8, Math.min(window.innerWidth - floatingOrb.offsetWidth - 8, origLeft + dx));
+        const ny = Math.max(8, Math.min(window.innerHeight - floatingOrb.offsetHeight - 8, origTop + dy));
+        floatingOrb.style.left = nx + "px";
+        floatingOrb.style.top = ny + "px";
+        if (popoverOpen) positionPopover();
+      });
+      floatingOrb.addEventListener("pointerup", () => {
+        if (!dragging) return;
+        dragging = false;
+        floatingOrb.classList.remove("dragging");
+        if (!moved) { setPopoverOpen(!popoverOpen); return; }
+        const rect = floatingOrb.getBoundingClientRect();
+        const snapLeft = (rect.left + rect.width / 2) < window.innerWidth / 2
+          ? 16 : (window.innerWidth - rect.width - 16);
+        floatingOrb.style.transition = "left 0.34s var(--spring), top 0.34s var(--spring), transform 0.25s var(--spring), opacity 0.35s ease";
+        floatingOrb.style.left = snapLeft + "px";
+        setTimeout(() => { floatingOrb.style.transition = ""; if (popoverOpen) positionPopover(); }, 350);
+      });
+    })();
+
+    /* Draggable Top Glass Pill */
+    (function initDraggablePill() {
+      let dragging = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
+      glassPillWidget.addEventListener("pointerdown", (e) => {
+        if (e.target.closest("button")) return;
+        dragging = true;
+        glassPillWidget.setPointerCapture(e.pointerId);
+        const r = glassPillWidget.getBoundingClientRect();
+        startX = e.clientX; startY = e.clientY;
+        origLeft = r.left; origTop = r.top;
+        glassPillWidget.style.transform = "none";
+        glassPillWidget.style.left = origLeft + "px";
+        glassPillWidget.style.top = origTop + "px";
+      });
+      glassPillWidget.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        const nx = Math.max(8, Math.min(window.innerWidth - glassPillWidget.offsetWidth - 8, origLeft + e.clientX - startX));
+        const ny = Math.max(8, Math.min(window.innerHeight - glassPillWidget.offsetHeight - 8, origTop + e.clientY - startY));
+        glassPillWidget.style.left = nx + "px";
+        glassPillWidget.style.top = ny + "px";
+        if (popoverOpen) positionPopover();
+      });
+      glassPillWidget.addEventListener("pointerup", () => { dragging = false; });
+    })();
+
+    document.addEventListener("pointerdown", (e) => {
+      if (!popoverOpen) return;
+      if (glassPopover.contains(e.target) || floatingOrb.contains(e.target) || glassPillWidget.contains(e.target)) return;
+      setPopoverOpen(false);
+    });
+
+    /* ============================================================
+       Always-On-Top Desktop Floating Window via Document PiP API!
+       ============================================================ */
+    async function openDesktopPipWindow() {
+      if (!("documentPictureInPicture" in window)) {
+        showToast("当前浏览器不支持独立置顶画中画，请使用新版 Chrome / Edge，或直接使用本页悬浮球");
+        return;
+      }
+      if (pipWindow && !pipWindow.closed) {
+        pipWindow.focus();
+        return;
+      }
+      try {
+        pipWindow = await window.documentPictureInPicture.requestWindow({
+          width: 460,
+          height: 320,
+        });
+        const doc = pipWindow.document;
+        doc.title = "Switch 实时翻译 · 置顶悬浮窗";
+        const style = doc.createElement("style");
+        style.textContent = `
+          * { box-sizing: border-box; margin: 0; padding: 0; }
+          body {
+            font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+            background: linear-gradient(150deg, #0f172a 0%, #162038 100%);
+            color: #f8fafc;
+            height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+          }
+          .pip-bar {
+            display: flex; align-items: center; gap: 6px; padding: 9px 12px;
+            background: rgba(255,255,255,0.08);
+            border-bottom: 1px solid rgba(255,255,255,0.16);
+          }
+          .pip-title { font-size: 13px; font-weight: 700; flex: 1; }
+          .pip-btn {
+            border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.12);
+            color: #fff; border-radius: 999px; padding: 4px 10px;
+            font-size: 11.5px; font-weight: 600; cursor: pointer;
+          }
+          .pip-btn.primary { background: rgba(14,165,233,0.8); border-color: rgba(186,230,253,0.5); }
+          .pip-btn:hover { background: rgba(255,255,255,0.24); }
+          .pip-status { font-size: 11px; color: #94a3b8; padding: 5px 12px; background: rgba(0,0,0,0.2); }
+          #pipCards {
+            flex: 1; overflow-y: auto; padding: 10px 12px;
+            display: flex; flex-direction: column; gap: 8px;
+          }
+          .pip-card {
+            background: rgba(255,255,255,0.11);
+            border: 1px solid rgba(255,255,255,0.22);
+            border-radius: 14px; padding: 9px 12px;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.24);
+          }
+          .pip-src { font-size: 11px; color: rgba(203,213,225,0.78); margin-bottom: 4px; }
+          .pip-zh { font-size: 15.5px; font-weight: 700; color: #ffffff; line-height: 1.38; }
+          .pip-empty { text-align: center; color: #94a3b8; font-size: 12.5px; margin-top: 36px; line-height: 1.7; }
+        `;
+        doc.head.appendChild(style);
+        doc.body.innerHTML = `
+          <div class="pip-bar">
+            <span class="pip-title">🫧 Switch 实时译文</span>
+            <button id="pipShare" class="pip-btn primary">📺 选屏幕</button>
+            <button id="pipNow" class="pip-btn">⚡ 刷新</button>
+          </div>
+          <div id="pipStatus" class="pip-status">等待读取屏幕画面…</div>
+          <div id="pipCards"><div class="pip-empty">点击上方「📺 选屏幕」授权采集 Switch 窗口<br/>本悬浮窗将始终置顶于桌面游戏之上</div></div>
+        `;
+        doc.getElementById("pipShare").onclick = () => startScreenShare();
+        doc.getElementById("pipNow").onclick = () => retranslateCurrent();
+        if (lastResult) syncPipWindow(lastResult);
+        setPopoverOpen(false);
+        showToast("已弹出置顶玻璃悬浮窗，可自由拖到游戏旁");
+      } catch (err) {
+        showToast("打开悬浮窗失败：" + err.message);
+      }
+    }
+
+    function syncPipWindow(res) {
+      if (!pipWindow || pipWindow.closed) return;
+      const doc = pipWindow.document;
+      const cards = doc.getElementById("pipCards");
+      const st = doc.getElementById("pipStatus");
+      if (!cards || !st) return;
+      st.textContent = `✓ 已识别 ${res.items.length} 处 · ${Math.round(res.total_ms)}ms · ${res.engine_used}`;
+      if (!res.items.length) {
+        cards.innerHTML = `<div class="pip-empty">当前画面暂未检测到需要翻译的外文</div>`;
+        return;
+      }
+      cards.innerHTML = res.items.map((it) => `
+        <div class="pip-card">
+          <div class="pip-src">${escapeHtml(it.source_text)}</div>
+          <div class="pip-zh">${escapeHtml(it.translated_text)}</div>
+        </div>
+      `).join("");
+    }
+
+    /* ============================================================
+       Core Pure-Browser OCR -> Translate -> Adaptive Glass Pipeline
+       ============================================================ */
+    function computeFrameDiff(video) {
+      const ctx = diffCanvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(video, 0, 0, 160, 90);
+      const cur = ctx.getImageData(0, 0, 160, 90).data;
+      if (!prevThumb) { prevThumb = new Uint8ClampedArray(cur); return 255; }
+      let sum = 0, cnt = 0;
+      for (let i = 0; i < cur.length; i += 4) {
+        const g1 = (cur[i] * 77 + cur[i + 1] * 150 + cur[i + 2] * 29) >> 8;
+        const g2 = (prevThumb[i] * 77 + prevThumb[i + 1] * 150 + prevThumb[i + 2] * 29) >> 8;
+        sum += Math.abs(g1 - g2); cnt++;
+      }
+      prevThumb.set(cur);
+      return sum / Math.max(1, cnt);
+    }
+
+    function sampleBadgeLuminance(ctx, cw, ch, badgeRect) {
+      const x = Math.max(0, Math.min(cw - 1, Math.round(badgeRect.x)));
+      const y = Math.max(0, Math.min(ch - 1, Math.round(badgeRect.y)));
+      const w = Math.max(1, Math.min(cw - x, Math.round(badgeRect.w)));
+      const h = Math.max(1, Math.min(ch - y, Math.round(badgeRect.h)));
+      const data = ctx.getImageData(x, y, w, h).data;
+      let lumSum = 0, cnt = 0;
+      const step = Math.max(4, Math.floor(data.length / 400) * 4);
+      for (let i = 0; i < data.length; i += step) {
+        lumSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        cnt++;
+      }
+      return cnt ? lumSum / cnt : 160;
+    }
+
+    async function processMediaSource(sourceEl, srcW, srcH) {
+      if (inFlight || !srcW || !srcH) return;
+      inFlight = true;
+      const t0 = performance.now();
+      setStatus("识别翻译中…", "正在使用本地 WASM 引擎识别画面外文…", "busy");
+
+      try {
+        const maxDim = 1440;
+        const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+        const cw = Math.max(32, Math.round(srcW * scale));
+        const ch = Math.max(32, Math.round(srcH * scale));
+        captureCanvas.width = cw;
+        captureCanvas.height = ch;
+        const ctx = captureCanvas.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(sourceEl, 0, 0, cw, ch);
+
+        const bitmap = await createImageBitmap(captureCanvas);
+        const ocrRes = await runWorkerOCR(bitmap, {
+          profileCode: selLang.value,
+          minConfidence: 0.55,
+          filterFurigana: chkFurigana.checked,
+          mergeParagraphs: chkMerge.checked,
+        });
+
+        const tTr0 = performance.now();
+        let placed = [];
+        if (ocrRes.blocks.length > 0) {
+          const texts = ocrRes.blocks.map((b) => b.sourceText);
+          const zhList = await translator.translateBatch(texts, selLang.value, {
+            enginePref: selEngine.value,
+            llmConfig: {
+              baseUrl: inpLlmUrl.value.trim(),
+              apiKey: inpLlmKey.value.trim(),
+              model: inpLlmModel.value.trim(),
+            },
+          });
+
+          const blocksWithZh = [];
+          for (let i = 0; i < ocrRes.blocks.length; i++) {
+            const zh = (zhList[i] || "").trim();
+            if (!zh) continue;
+            blocksWithZh.push({ ...ocrRes.blocks[i], translatedText: zh });
+          }
+
+          placed = computeLayout(blocksWithZh, cw, ch, {
+            placementMode,
+            fontScale: parseInt(rngFont.value, 10) / 100,
+          });
+
+          // Sample true luminance directly underneath each placed badge for Adaptive Liquid Glass
+          for (const item of placed) {
+            item.bg_luminance = sampleBadgeLuminance(ctx, cw, ch, item.badge_rect);
+          }
+        }
+        const trMs = performance.now() - tTr0;
+        const totalMs = performance.now() - t0;
+        lastOcrTime = performance.now();
+
+        const resultObj = {
+          canvas_w: cw,
+          canvas_h: ch,
+          ocr_ms: ocrRes.ocrMs,
+          translate_ms: trMs,
+          total_ms: totalMs,
+          engine_used: translator.lastEngineUsed || "缓存",
+          items: placed,
+        };
+        renderOverlay(resultObj);
+        syncPipWindow(resultObj);
+
+        setStatus(
+          `${placed.length}处 · ${Math.round(totalMs)}ms`,
+          `✓ 已翻译 ${placed.length} 处 · OCR ${Math.round(ocrRes.ocrMs)}ms + 译 ${Math.round(trMs)}ms · ${resultObj.engine_used}`,
+          mode === "live" ? "live" : ""
+        );
+      } catch (err) {
+        setStatus("识别异常", "识别异常：" + err.message, "");
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function renderOverlay(res) {
+      lastResult = res;
+      overlayLayer.innerHTML = "";
+      if (!res || !res.items || !res.canvas_w || !res.canvas_h) {
+        orbCount.classList.remove("show");
+        return;
+      }
+
+      if (res.items.length > 0) {
+        orbCount.textContent = res.items.length;
+        orbCount.classList.add("show");
+      } else {
+        orbCount.classList.remove("show");
+      }
+
+      const mediaEl = mode === "live" ? liveVideo : previewImg;
+      const dispW = mediaEl.clientWidth || res.canvas_w;
+      const dispH = mediaEl.clientHeight || res.canvas_h;
+      const scale = Math.min(dispW / res.canvas_w, dispH / res.canvas_h);
+      const showBox = chkSourceBox.checked;
+
+      for (const item of res.items) {
+        const lum = typeof item.bg_luminance === "number" ? item.bg_luminance : 160;
+        const useLight = (glassTheme === "light") || (glassTheme === "adaptive" && lum >= 145);
+
+        if (showBox && item.anchor !== "overlay") {
+          const sb = document.createElement("div");
+          sb.className = "src-box" + (useLight ? " light-bg" : "");
+          sb.style.left = (item.source_rect.x / res.canvas_w * 100) + "%";
+          sb.style.top = (item.source_rect.y / res.canvas_h * 100) + "%";
+          sb.style.width = (item.source_rect.w / res.canvas_w * 100) + "%";
+          sb.style.height = (item.source_rect.h / res.canvas_h * 100) + "%";
+          overlayLayer.appendChild(sb);
+        }
+
+        const badge = document.createElement("div");
+        badge.className = "zh-badge " + (useLight ? "glass-light" : "glass-dark");
+        badge.style.left = (item.badge_rect.x / res.canvas_w * 100) + "%";
+        badge.style.top = (item.badge_rect.y / res.canvas_h * 100) + "%";
+        badge.style.minWidth = (item.badge_rect.w / res.canvas_w * 100) + "%";
+        badge.style.minHeight = (item.badge_rect.h / res.canvas_h * 100) + "%";
+        badge.style.fontSize = Math.max(11, Math.round(item.font_size * scale)) + "px";
+        badge.textContent = item.wrapped_lines.join("\n");
+        badge.title = `原文 (${item.detected_lang})：${item.source_text}\n点击复制译文`;
+        badge.onclick = () => {
+          navigator.clipboard?.writeText(item.translated_text);
+          showToast("已复制：" + item.translated_text.slice(0, 22));
+        };
+        overlayLayer.appendChild(badge);
+      }
+
+      updateHistory(res.items);
+    }
+
+    function updateHistory(items) {
+      if (!items.length) return;
+      const sig = items.map((i) => i.source_text).join("|");
+      if (historyList.firstElementChild?.dataset.sig === sig) return;
+      const frag = document.createDocumentFragment();
+      for (const it of items) {
+        const card = document.createElement("div");
+        card.className = "hist-item";
+        card.dataset.sig = sig;
+        card.innerHTML = `<div class="hist-src">${escapeHtml(it.source_text)}</div><div class="hist-zh">${escapeHtml(it.translated_text)}</div>`;
+        card.onclick = () => {
+          navigator.clipboard?.writeText(it.translated_text);
+          showToast("已复制译文");
+        };
+        frag.appendChild(card);
+      }
+      historyList.prepend(frag);
+      while (historyList.children.length > 60) historyList.lastElementChild.remove();
+    }
+
+    function captureLiveTick(force = false) {
+      if (mode !== "live" || !mediaStream || liveVideo.readyState < 2 || inFlight) return;
+      const vw = liveVideo.videoWidth, vh = liveVideo.videoHeight;
+      if (!vw || !vh) return;
+      const diff = computeFrameDiff(liveVideo);
+      const periodic = (performance.now() - lastOcrTime) > 4000;
+      if (!force && diff < 2.2 && !periodic) return;
+      processMediaSource(liveVideo, vw, vh);
+    }
+
+    function scheduleLoop() {
+      if (loopTimer) clearInterval(loopTimer);
+      loopTimer = setInterval(() => captureLiveTick(false), parseInt(rngInterval.value, 10) || 650);
+    }
+
+    function syncShareBtnUI(isSharing) {
+      const btn = document.getElementById("btnShare");
+      const lbl = document.getElementById("shareLbl");
+      const hint = document.getElementById("shareHint");
+      if (isSharing) {
+        btn.classList.remove("primary"); btn.classList.add("danger");
+        lbl.textContent = "停止读取屏幕"; hint.textContent = "实时翻译运行中";
+      } else {
+        btn.classList.remove("danger"); btn.classList.add("primary");
+        lbl.textContent = "授权读取屏幕"; hint.textContent = "选择 Switch 窗口";
+      }
+    }
+
+    async function startScreenShare() {
+      try {
+        stopScreenShare();
+        mediaStream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: 60 } },
+          audio: false,
+        });
+        mode = "live";
+        prevThumb = null;
+        appRoot.classList.add("has-media");
+        emptyState.style.display = "none";
+        previewImg.style.display = "none";
+        liveVideo.style.display = "block";
+        stageBox.classList.add("visible");
+        liveVideo.srcObject = mediaStream;
+        syncShareBtnUI(true);
+        setPopoverOpen(false);
+
+        mediaStream.getVideoTracks()[0].addEventListener("ended", stopScreenShare);
+        liveVideo.onloadedmetadata = () => {
+          setStatus("实时翻译中", "已连接屏幕画面，实时识别翻译中…", "live");
+          captureLiveTick(true);
+          scheduleLoop();
+        };
+      } catch {
+        showToast("已取消屏幕共享授权");
+      }
+    }
+
+    function stopScreenShare() {
+      if (loopTimer) { clearInterval(loopTimer); loopTimer = null; }
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((t) => t.stop());
+        mediaStream = null;
+      }
+      liveVideo.srcObject = null;
+      syncShareBtnUI(false);
+      if (mode === "live") {
+        mode = "idle";
+        setStatus("已停止", "已停止屏幕共享", "");
+      }
+    }
+
+    function handleImageFile(file) {
+      if (!file) return;
+      stopScreenShare();
+      mode = "image";
+      appRoot.classList.add("has-media");
+      emptyState.style.display = "none";
+      liveVideo.style.display = "none";
+      previewImg.style.display = "block";
+      stageBox.classList.add("visible");
+      setPopoverOpen(false);
+      previewImg.onload = () => {
+        currentImageEl = previewImg;
+        processMediaSource(previewImg, previewImg.naturalWidth, previewImg.naturalHeight);
+      };
+      previewImg.src = URL.createObjectURL(file);
+    }
+
+    function retranslateCurrent() {
+      if (mode === "live") captureLiveTick(true);
+      else if (mode === "image" && currentImageEl) {
+        processMediaSource(currentImageEl, currentImageEl.naturalWidth, currentImageEl.naturalHeight);
+      }
+    }
+
+    function toggleOverlayVisibility() {
+      overlayVisible = !overlayVisible;
+      overlayLayer.classList.toggle("hidden", !overlayVisible);
+      document.getElementById("btnToggleVis").classList.toggle("active-on", overlayVisible);
+      document.getElementById("visLbl").textContent = overlayVisible ? "译文已开启" : "译文已隐藏";
+      document.getElementById("pillVisBtn").textContent = overlayVisible ? "👁 译文" : "🙈 隐藏";
+      showToast(overlayVisible ? "已恢复显示译文" : "已临时隐藏译文");
+    }
+
+    // Bind events
+    document.getElementById("welcomeShare").onclick = startScreenShare;
+    document.getElementById("welcomePip").onclick = openDesktopPipWindow;
+    document.getElementById("welcomeUpload").onclick = () => fileInput.click();
+    document.getElementById("btnShare").onclick = () => mediaStream ? stopScreenShare() : startScreenShare();
+    document.getElementById("btnPip").onclick = openDesktopPipWindow;
+    document.getElementById("pillPipBtn").onclick = openDesktopPipWindow;
+    document.getElementById("btnUpload").onclick = () => fileInput.click();
+    fileInput.onchange = (e) => handleImageFile(e.target.files[0]);
+    document.getElementById("btnClosePop").onclick = () => setPopoverOpen(false);
+    document.getElementById("btnToggleVis").onclick = toggleOverlayVisibility;
+    document.getElementById("pillVisBtn").onclick = toggleOverlayVisibility;
+    document.getElementById("btnNow").onclick = retranslateCurrent;
+    document.getElementById("pillMenuBtn").onclick = () => setPopoverOpen(!popoverOpen);
+    document.getElementById("pillToOrbBtn").onclick = () => setWidgetMode("orb");
+
+    document.getElementById("btnFullscreen").onclick = () => {
+      if (!document.fullscreenElement) appRoot.requestFullscreen?.();
+      else document.exitFullscreen?.();
+      setPopoverOpen(false);
+    };
+
+    document.getElementById("btnHistory").onclick = () => {
+      historyDrawer.classList.toggle("open");
+      setPopoverOpen(false);
+    };
+    document.getElementById("btnCloseHist").onclick = () => historyDrawer.classList.remove("open");
+    document.getElementById("btnClearHist").onclick = () => { historyList.innerHTML = ""; };
+
+    setupSegmented("segPlacement", (val) => { placementMode = val; retranslateCurrent(); });
+    setupSegmented("segGlass", (val) => { glassTheme = val; if (lastResult) renderOverlay(lastResult); });
+    setupSegmented("segWidget", (val) => setWidgetMode(val));
+
+    selLang.onchange = retranslateCurrent;
+    selEngine.onchange = () => {
+      llmConfigBox.classList.toggle("show", selEngine.value === "openai");
+      retranslateCurrent();
+    };
+    inpLlmUrl.onchange = saveLlmConfig;
+    inpLlmKey.onchange = saveLlmConfig;
+    inpLlmModel.onchange = saveLlmConfig;
+    chkMerge.onchange = retranslateCurrent;
+    chkFurigana.onchange = retranslateCurrent;
+    chkSourceBox.onchange = () => { if (lastResult) renderOverlay(lastResult); };
+
+    rngFont.oninput = syncStyleVars;
+    rngFont.onchange = retranslateCurrent;
+    rngOpacity.oninput = () => { syncStyleVars(); if (lastResult) renderOverlay(lastResult); };
+    rngBlur.oninput = syncStyleVars;
+    rngInterval.oninput = () => { syncStyleVars(); if (mode === "live") scheduleLoop(); };
+
+    window.addEventListener("resize", () => {
+      if (lastResult) renderOverlay(lastResult);
+      if (popoverOpen) positionPopover();
+    });
+
+    appRoot.addEventListener("dragover", (e) => e.preventDefault());
+    appRoot.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const f = e.dataTransfer.files?.[0];
+      if (f && f.type.startsWith("image/")) handleImageFile(f);
+    });
+
+    syncStyleVars();
+    bumpWidgetActivity();
+  </script>
+</body>
+</html>
