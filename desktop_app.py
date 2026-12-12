@@ -214,7 +214,7 @@ def _create_app_icon() -> QIcon:
 class SwitchTranslatorApp(QObject):
     """Top-level desktop application controller."""
 
-    def __init__(self, app: QApplication) -> None:
+    def __init__(self, app: QApplication, auto_start: bool = True) -> None:
         super().__init__()
         self.app = app
         self.settings = load_settings()
@@ -228,6 +228,7 @@ class SwitchTranslatorApp(QObject):
 
         self._running = False
         self._overlay_visible = True
+        self._orb_positioned = False
 
         self._setup_tray()
         self._connect_signals()
@@ -238,14 +239,17 @@ class SwitchTranslatorApp(QObject):
         self._register_hotkeys()
         self.worker.start()
 
-        # Auto-sync target button label if saved region exists
+        # Default to fullscreen universal mode so EVERY app/game translates immediately
         if self.settings.capture_mode == "region" and self.settings.capture_region:
             _, _, rw, rh = self.settings.capture_region
             self.bar.set_target_label(f"✂ 区域 {rw}×{rh}")
             self.overlay.set_show_region_border(True)
         else:
             self.settings.capture_mode = "fullscreen"
-            self.bar.set_target_label("🖥 全屏")
+            self.bar.set_target_label("🖥 全屏任意页面")
+
+        if auto_start:
+            self.toggle_running()
 
     def _setup_tray(self) -> None:
         icon = _create_app_icon()
@@ -295,6 +299,7 @@ class SwitchTranslatorApp(QObject):
         self.bar.minimize_to_tray_requested.connect(self._minimize_to_tray)
         self.bar.quit_requested.connect(self.quit_app)
         self.orb.clicked.connect(self._expand_from_orb)
+        self.orb.context_menu_requested.connect(self._show_orb_menu)
 
         self.worker.frame_ready.connect(self.overlay.set_frame_result)
         self.worker.status_changed.connect(self.bar.set_status_text)
@@ -424,12 +429,50 @@ class SwitchTranslatorApp(QObject):
 
     def _collapse_to_orb(self) -> None:
         screen = QGuiApplication.primaryScreen()
-        if screen and self.orb.pos().isNull():
+        if screen and not self._orb_positioned:
             avail = screen.availableGeometry()
-            self.orb.move(avail.right() - 80, avail.bottom() - 96)
+            # Dock neatly to right edge, safely above bottom dock/taskbar
+            self.orb.move(avail.right() - self.orb.width() - 18, avail.bottom() - self.orb.height() - 110)
+            self._orb_positioned = True
         self.bar.hide()
         self.orb.show()
         self.orb.raise_()
+
+    def _show_orb_menu(self, global_pos) -> None:
+        menu = QMenu()
+        menu.setStyleSheet(
+            """
+            QMenu {
+                background-color: rgba(15, 23, 42, 242);
+                color: #F8FAFC;
+                border: 1px solid rgba(255, 255, 255, 58);
+                border-radius: 10px;
+                padding: 5px;
+                font-family: "Microsoft YaHei UI";
+            }
+            QMenu::item { padding: 6px 14px; border-radius: 6px; }
+            QMenu::item:selected { background-color: rgba(14, 165, 233, 210); }
+            """
+        )
+        act_expand = QAction("展开玻璃控制条", self)
+        act_expand.triggered.connect(self._expand_from_orb)
+        act_run = QAction("⏸ 暂停实时翻译 (F8)" if self._running else "▶ 开始实时翻译 (F8)", self)
+        act_run.triggered.connect(self.toggle_running)
+        act_vis = QAction("🙈 临时隐藏译文 (F9)" if self._overlay_visible else "👁 恢复显示译文 (F9)", self)
+        act_vis.triggered.connect(self.toggle_overlay_visible)
+        act_full = QAction("🖥 全屏任意页面翻译", self)
+        act_full.triggered.connect(self.select_fullscreen)
+        act_reg = QAction("✂ 框选指定区域 (F10)", self)
+        act_reg.triggered.connect(self.open_region_selector)
+        act_now = QAction("⚡ 立即翻译一次 (F11)", self)
+        act_now.triggered.connect(self.force_translate_once)
+        act_quit = QAction("✕ 退出程序", self)
+        act_quit.triggered.connect(self.quit_app)
+        for a in (act_expand, act_run, act_vis, act_full, act_reg, act_now):
+            menu.addAction(a)
+        menu.addSeparator()
+        menu.addAction(act_quit)
+        menu.exec(global_pos)
 
     def _expand_from_orb(self) -> None:
         self.orb.hide()

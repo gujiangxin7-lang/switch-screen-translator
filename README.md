@@ -1,37 +1,28 @@
-# Switch Screen Translator · iOS 液态玻璃实时屏幕翻译器
+# Switch Screen Translator · iOS 液态玻璃全屏实时翻译器
 
-> 开源协议：MIT | 在线免安装网页版：**[https://gujiangxin7-lang.github.io/switch-screen-translator/](https://gujiangxin7-lang.github.io/switch-screen-translator/)**
+> 开源协议：MIT | [💻 下载 Windows 免安装全屏原位穿透版 (Releases)](https://github.com/gujiangxin7-lang/switch-screen-translator/releases/latest) | [🌐 在线网页体验版 (GitHub Pages)](https://gujiangxin7-lang.github.io/switch-screen-translator/)
 
-专为将 Switch 画面投屏/采集到电脑上游玩的玩家打造！支持 **浏览器点开即用（纯前端零后端）** 与 **Windows 桌面透明穿透版** 两种形态，实时识别屏幕上的主流外文，并以 **iOS 自适应透明液态玻璃** 紧贴在外文下方或旁边显示简体中文翻译。
+支持 **任意 Windows 页面与 Switch 游戏画面直接原位悬浮翻译**（不仅限于游戏，也支持在聊天软件、英文思考过程、浏览器、PDF、代码编辑器等任意界面上，直接在外文下方或旁边显示 iOS 液态玻璃简体中文翻译，自动忽略页面中的已有中文）。
 
-## 在线网页版（推荐，无需安装任何软件）
+## 推荐方式一：Windows 桌面全屏原位穿透版（直接浮在当前游戏/软件画面上）
 
-直接打开：**https://gujiangxin7-lang.github.io/switch-screen-translator/**
+由于浏览器安全沙箱禁止网页直接画在其它桌面程序上方，**要实现“玩游戏或看任意软件时，直接在当前画面外文旁边浮出中文且鼠标完全穿透”，请使用桌面版**：
 
-1. 点击 **「📺 授权读取屏幕并实时翻译」**，选择你的 Switch 采集卡软件 / OBS / PotPlayer 窗口（或整个屏幕）。
-2. 浏览器本地 WASM 引擎（PP-OCRv5/v4）直接在本机完成文字识别，**游戏画面不会上传到任何服务器**。
-3. 右下角提供 **可拖拽 iOS 液态玻璃悬浮球**（点击展开透明玻璃悬浮窗，或切换顶部灵动胶囊），还支持一键点击 **「🪟 弹出桌面置顶悬浮窗」**（Chrome / Edge 画中画置顶），让中文译文浮在游戏窗口之上。
+1. 前往 **[Releases 最新版本](https://github.com/gujiangxin7-lang/switch-screen-translator/releases/latest)** 下载 `SwitchScreenTranslator_Win64_Portable.zip`（免安装 Python、免翻墙，已内置全部 7 语种本地 OCR 模型）。
+2. 解压后双击 `SwitchScreenTranslator.exe` 即自动开启全屏任意页面实时翻译。
+3. 支持点击顶部玻璃条 **「● 悬浮球」** 折叠为右下角 58×58 **iOS 液态玻璃悬浮球**（左键展开、右键快捷菜单、拖拽自动贴边），全局快捷键：
+   - `F8`：暂停 / 继续实时翻译
+   - `F9`：临时隐藏 / 显示桌面译文
+   - `F10`：框选指定区域（如只翻译 Switch 采集卡窗口）
+   - `F11`：立即识别翻译一次
+
+## 方式二：在线网页版（无需下载，浏览器内共享屏幕 / 独立画中画悬浮窗）
+
+打开：**https://gujiangxin7-lang.github.io/switch-screen-translator/**
 
 ## 核心特性
 
-- **7 大主流语言完整支持**：日英混合（Switch 推荐默认）、日语、英语、西班牙语、俄语、韩语、葡萄牙语、法语、欧美多语自动。
-- **iOS 液态玻璃自适应美学**：逐条检测译文背景明暗——亮底游戏（如《动物森友会》）呈现冰透白毛玻璃 + 深炭黑字，暗底场景自动切换深邃毛玻璃 + 纯白字，无割裂感。
-- **智能定位防遮挡**：优先紧贴外文下方显示；若下方有其他外文或贴近屏幕边缘，自动避让到右侧/左侧/上方，支持「智能避让 / 紧贴下方 / 紧贴右侧 / 覆盖原文」自由切换。
-- **国内免翻墙友好**：
-  - 网页版内置 PP-OCRv5/v4 ONNX 模型与 WASM 运行时（无外部 CDN 依赖），翻译自动按 **浏览器内置离线翻译 → MyMemory 直连 → Google → 自填国内 AI（DeepSeek / 智谱 GLM / 通义千问）** 切换。
-  - 桌面版默认 **微软 Bing（国内直连） → Google → 有道** 自动切换。
-
-## 本地运行桌面透明穿透版（可选）
-
-如果希望译文直接鼠标穿透覆盖在全屏桌面游戏上（支持 Windows `WDA_EXCLUDEFROMCAPTURE` 零闪烁抓屏隔离与 `F8/F9/F10/F11` 全局快捷键）：
-
-```bash
-pip install -r requirements.txt
-python desktop_app.py
-```
-
-或运行本地高速网页服务：
-
-```bash
-python web_app.py
-```
+- **全页面通用 · 智能忽略中文**：自动过滤界面中的已有简体中文消息、菜单与小图标杂点，只针对英文/日文等外文弹出译文；适用于 Switch 采集卡画面、AI 对话英文思考过程、英文网页、软件界面等所有场景。
+- **7 大主流语言完整支持**：日英混合（默认推荐）、日语、英语、西班牙语、俄语、韩语、葡萄牙语、法语、欧美多语自动。
+- **iOS 液态玻璃自适应美学**：逐条检测译文背景明暗——浅色背景自动呈现冰透白毛玻璃 + 深炭黑字，暗色背景自动切换深邃毛玻璃 + 纯白字，并支持点击穿透与 Windows `WDA_EXCLUDEFROMCAPTURE` 零闪烁抓屏隔离。
+- **国内免翻墙多引擎翻译**：桌面版默认 **微软 Bing（国内直连） → Google → 有道** 自动切换，内置本地缓存与游戏专有名词词库，也可接入 DeepSeek / 智谱 GLM / 通义千问 / OpenAI / 本地 Ollama。
