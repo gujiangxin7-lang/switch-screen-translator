@@ -1,0 +1,492 @@
+"""Windows Desktop Real-Time Transparent Click-Through Switch Screen Translator."""
+
+from __future__ import annotations
+
+import ctypes
+import sys
+import threading
+import time
+from ctypes import wintypes
+from typing import Optional, Tuple
+
+from PyQt6.QtCore import QAbstractNativeEventFilter, QObject, QThread, Qt, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QGuiApplication, QIcon, QPainter, QPixmap
+from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+from core.capture import ScreenCapturer
+from core.config import AppSettings, load_settings, save_settings
+from core.pipeline import FrameResult, TranslationPipeline
+from ui.control_bar import FloatingControlBar, FloatingGlassOrb
+from ui.overlay_window import TranslationOverlayWindow
+from ui.region_selector import RegionSelectorOverlay
+from ui.settings_dialog import SettingsDialog
+from ui.win32_utils import (
+    VK_F8,
+    VK_F9,
+    VK_F10,
+    VK_F11,
+    WM_HOTKEY,
+    enable_per_monitor_dpi_awareness,
+    get_window_rect,
+    register_global_hotkey,
+    unregister_global_hotkey,
+)
+
+
+class _MSG(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", wintypes.HWND),
+        ("message", wintypes.UINT),
+        ("wParam", wintypes.WPARAM),
+        ("lParam", wintypes.LPARAM),
+        ("time", wintypes.DWORD),
+        ("pt", wintypes.POINT),
+    ]
+
+
+class GlobalHotkeyFilter(QAbstractNativeEventFilter):
+    """Intercept Win32 WM_HOTKEY messages for F8/F9/F10/F11 global shortcuts."""
+
+    def __init__(self, callbacks: dict) -> None:
+        super().__init__()
+        self._callbacks = callbacks
+
+    def nativeEventFilter(self, event_type, message):
+        if event_type in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+            try:
+                msg = _MSG.from_address(int(message))
+                if msg.message == WM_HOTKEY:
+                    cb = self._callbacks.get(int(msg.wParam))
+                    if cb:
+                        cb()
+                        return True, 0
+            except Exception:
+                pass
+        return False, 0
+
+
+class RealtimeCaptureWorker(QThread):
+    """Background capture -> diff -> OCR -> translate -> layout loop."""
+
+    frame_ready = pyqtSignal(object)  # FrameResult
+    status_changed = pyqtSignal(str)
+    cleared = pyqtSignal()
+
+    def __init__(self, pipeline: TranslationPipeline, settings: AppSettings) -> None:
+        super().__init__()
+        self.pipeline = pipeline
+        self._lock = threading.Lock()
+        self._settings = settings
+        self._running = False
+        self._stop_requested = False
+        self._force_event = threading.Event()
+        self._single_shot = False
+        self._target_hwnd: int = 0
+        self._last_ocr_ts: float = 0.0
+
+    def update_settings(self, settings: AppSettings) -> None:
+        with self._lock:
+            self._settings = settings
+        self.pipeline.update_settings(settings)
+        self._force_event.set()
+
+    def set_running(self, running: bool) -> None:
+        with self._lock:
+            self._running = running
+        if running:
+            self._force_event.set()
+
+    def set_target_window(self, hwnd: int) -> None:
+        with self._lock:
+            self._target_hwnd = hwnd
+        self._force_event.set()
+
+    def trigger_once(self) -> None:
+        with self._lock:
+            self._single_shot = True
+        self._force_event.set()
+
+    def request_force_refresh(self) -> None:
+        self._force_event.set()
+
+    def stop(self) -> None:
+        self._stop_requested = True
+        self._force_event.set()
+
+    def _resolve_capture_rect(self, capturer: ScreenCapturer, settings: AppSettings, hwnd: int) -> Optional[Tuple[int, int, int, int]]:
+        if settings.capture_mode == "window" and hwnd:
+            return get_window_rect(hwnd)
+        if settings.capture_mode == "region" and settings.capture_region and len(settings.capture_region) == 4:
+            x, y, w, h = settings.capture_region
+            if w >= 24 and h >= 24:
+                return (int(x), int(y), int(w), int(h))
+        monitors = capturer.list_monitors()
+        idx = settings.monitor_index if 0 < settings.monitor_index < len(monitors) else 1
+        m = monitors[idx] if idx < len(monitors) else monitors[0]
+        return (m["left"], m["top"], m["width"], m["height"])
+
+    def run(self) -> None:
+        capturer = ScreenCapturer()
+        try:
+            while not self._stop_requested:
+                with self._lock:
+                    running = self._running
+                    single_shot = self._single_shot
+                    settings = self._settings
+                    hwnd = self._target_hwnd
+                    if single_shot:
+                        self._single_shot = False
+
+                if not running and not single_shot:
+                    self._force_event.wait(timeout=0.15)
+                    self._force_event.clear()
+                    continue
+
+                forced = self._force_event.is_set() or single_shot
+                self._force_event.clear()
+
+                rect = self._resolve_capture_rect(capturer, settings, hwnd)
+                if rect is None:
+                    self.cleared.emit()
+                    self.status_changed.emit("目标窗口已最小化或关闭，等待窗口恢复...")
+                    time.sleep(0.4)
+                    continue
+
+                frame = capturer.grab_rect(rect)
+                if frame is None:
+                    time.sleep(0.25)
+                    continue
+
+                diff = capturer.compute_frame_diff(frame)
+                now = time.monotonic()
+                periodic_due = (now - self._last_ocr_ts) >= max(1.5, settings.force_refresh_sec)
+
+                if not forced and diff < settings.diff_threshold and not periodic_due:
+                    self._force_event.wait(timeout=max(0.15, settings.interval_ms / 1000.0))
+                    continue
+
+                try:
+                    result = self.pipeline.process_image(
+                        frame.image_bgr,
+                        origin_x=frame.origin_x,
+                        origin_y=frame.origin_y,
+                    )
+                    self._last_ocr_ts = time.monotonic()
+                    self.frame_ready.emit(result)
+
+                    eng = result.engine_used or "本地缓存"
+                    if result.items:
+                        self.status_changed.emit(
+                            f"✓ 已翻译 {len(result.items)} 处外文  ·  OCR {result.ocr_ms:.0f}ms + 翻译 {result.translate_ms:.0f}ms  ·  引擎: {eng}"
+                        )
+                    else:
+                        self.status_changed.emit(
+                            f"实时监控中（当前画面未检测到需要翻译的外文 · {result.ocr_ms:.0f}ms）"
+                        )
+                except Exception as exc:
+                    self.status_changed.emit(f"识别出错: {exc}")
+
+                if not self._stop_requested:
+                    self._force_event.wait(timeout=max(0.12, settings.interval_ms / 1000.0))
+        finally:
+            capturer.close()
+
+
+def _create_app_icon() -> QIcon:
+    pix = QPixmap(64, 64)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setBrush(QColor("#0284C7"))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawRoundedRect(4, 4, 56, 56, 14, 14)
+    p.setPen(QColor("#FFFFFF"))
+    f = p.font()
+    f.setFamily("Microsoft YaHei UI")
+    f.setPixelSize(30)
+    f.setBold(True)
+    p.setFont(f)
+    p.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, "译")
+    p.end()
+    return QIcon(pix)
+
+
+class SwitchTranslatorApp(QObject):
+    """Top-level desktop application controller."""
+
+    def __init__(self, app: QApplication) -> None:
+        super().__init__()
+        self.app = app
+        self.settings = load_settings()
+        self.pipeline = TranslationPipeline(self.settings)
+
+        self.overlay = TranslationOverlayWindow(self.settings)
+        self.bar = FloatingControlBar(self.settings)
+        self.orb = FloatingGlassOrb(exclude_from_capture=self.settings.exclude_from_capture)
+        self.worker = RealtimeCaptureWorker(self.pipeline, self.settings)
+        self.region_selector: Optional[RegionSelectorOverlay] = None
+
+        self._running = False
+        self._overlay_visible = True
+
+        self._setup_tray()
+        self._connect_signals()
+        self._position_bar_top_center()
+
+        self.overlay.show()
+        self.bar.show()
+        self._register_hotkeys()
+        self.worker.start()
+
+        # Auto-sync target button label if saved region exists
+        if self.settings.capture_mode == "region" and self.settings.capture_region:
+            _, _, rw, rh = self.settings.capture_region
+            self.bar.set_target_label(f"✂ 区域 {rw}×{rh}")
+            self.overlay.set_show_region_border(True)
+        else:
+            self.settings.capture_mode = "fullscreen"
+            self.bar.set_target_label("🖥 全屏")
+
+    def _setup_tray(self) -> None:
+        icon = _create_app_icon()
+        self.app.setWindowIcon(icon)
+        self.tray = QSystemTrayIcon(icon, self)
+        self.tray.setToolTip("Switch 实时屏幕翻译器")
+
+        menu = QMenu()
+        act_show = QAction("显示控制栏", self)
+        act_show.triggered.connect(self._restore_bar)
+        act_toggle = QAction("开始 / 暂停翻译 (F8)", self)
+        act_toggle.triggered.connect(self.toggle_running)
+        act_vis = QAction("隐藏 / 显示译文 (F9)", self)
+        act_vis.triggered.connect(self.toggle_overlay_visible)
+        act_region = QAction("框选游戏区域 (F10)", self)
+        act_region.triggered.connect(self.open_region_selector)
+        act_quit = QAction("退出", self)
+        act_quit.triggered.connect(self.quit_app)
+
+        menu.addAction(act_show)
+        menu.addAction(act_toggle)
+        menu.addAction(act_vis)
+        menu.addAction(act_region)
+        menu.addSeparator()
+        menu.addAction(act_quit)
+
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(
+            lambda reason: self._restore_bar()
+            if reason == QSystemTrayIcon.ActivationReason.DoubleClick
+            else None
+        )
+        self.tray.show()
+
+    def _connect_signals(self) -> None:
+        self.bar.toggle_running.connect(self.toggle_running)
+        self.bar.toggle_overlay_visible.connect(self.toggle_overlay_visible)
+        self.bar.force_translate_now.connect(self.force_translate_once)
+        self.bar.select_fullscreen_requested.connect(self.select_fullscreen)
+        self.bar.select_region_requested.connect(self.open_region_selector)
+        self.bar.select_window_requested.connect(self.select_window)
+        self.bar.language_changed.connect(self.on_language_changed)
+        self.bar.placement_changed.connect(self.on_placement_changed)
+        self.bar.glass_theme_changed.connect(self.on_glass_theme_changed)
+        self.bar.open_settings_requested.connect(self.open_settings)
+        self.bar.collapse_to_orb_requested.connect(self._collapse_to_orb)
+        self.bar.minimize_to_tray_requested.connect(self._minimize_to_tray)
+        self.bar.quit_requested.connect(self.quit_app)
+        self.orb.clicked.connect(self._expand_from_orb)
+
+        self.worker.frame_ready.connect(self.overlay.set_frame_result)
+        self.worker.status_changed.connect(self.bar.set_status_text)
+        self.worker.cleared.connect(self.overlay.clear_translations)
+
+    def _position_bar_top_center(self) -> None:
+        screen = QGuiApplication.primaryScreen()
+        if not screen:
+            return
+        avail = screen.availableGeometry()
+        x = avail.x() + (avail.width() - self.bar.width()) // 2
+        y = avail.y() + 14
+        self.bar.move(x, y)
+
+    def _register_hotkeys(self) -> None:
+        hwnd = int(self.bar.winId())
+        register_global_hotkey(hwnd, 101, VK_F8)
+        register_global_hotkey(hwnd, 102, VK_F9)
+        register_global_hotkey(hwnd, 103, VK_F10)
+        register_global_hotkey(hwnd, 104, VK_F11)
+        self._hotkey_filter = GlobalHotkeyFilter(
+            {
+                101: self.toggle_running,
+                102: self.toggle_overlay_visible,
+                103: self.open_region_selector,
+                104: self.force_translate_once,
+            }
+        )
+        self.app.installNativeEventFilter(self._hotkey_filter)
+
+    def _unregister_hotkeys(self) -> None:
+        hwnd = int(self.bar.winId())
+        for hid in (101, 102, 103, 104):
+            unregister_global_hotkey(hwnd, hid)
+
+    def toggle_running(self) -> None:
+        self._running = not self._running
+        self.bar.set_running_state(self._running)
+        self.orb.set_running(self._running)
+        self.worker.set_running(self._running)
+        if not self._running:
+            self.bar.set_status_text("已暂停实时翻译（按 F8 恢复，当前译文已保留，按 F9 可隐藏）")
+        else:
+            self.bar.set_status_text("正在启动实时屏幕识别与翻译...")
+
+    def toggle_overlay_visible(self) -> None:
+        self._overlay_visible = not self._overlay_visible
+        self.overlay.set_overlay_visible(self._overlay_visible)
+        self.bar.set_overlay_visible_state(self._overlay_visible)
+
+    def force_translate_once(self) -> None:
+        self.bar.set_status_text("正在立即识别当前画面...")
+        if not self._overlay_visible:
+            self.toggle_overlay_visible()
+        self.worker.trigger_once()
+
+    def select_fullscreen(self) -> None:
+        self.settings.capture_mode = "fullscreen"
+        self.settings.capture_region = None
+        save_settings(self.settings)
+        self.worker.set_target_window(0)
+        self.worker.update_settings(self.settings)
+        self.overlay.set_show_region_border(False)
+        self.bar.set_target_label("🖥 全屏")
+        self.bar.set_status_text("已切换为全屏实时识别")
+
+    def open_region_selector(self) -> None:
+        was_running = self._running
+        if was_running:
+            self.worker.set_running(False)
+        self.overlay.clear_translations()
+
+        self.region_selector = RegionSelectorOverlay()
+
+        def _on_selected(px: int, py: int, pw: int, ph: int) -> None:
+            self.settings.capture_mode = "region"
+            self.settings.capture_region = [px, py, pw, ph]
+            save_settings(self.settings)
+            self.worker.set_target_window(0)
+            self.worker.update_settings(self.settings)
+            self.overlay.sync_geometry_physical((px, py, pw, ph))
+            self.overlay.set_show_region_border(True)
+            self.bar.set_target_label(f"✂ {pw}×{ph}")
+            self.bar.set_status_text(f"已锁定游戏区域 ({pw}×{ph})，开始翻译...")
+            if was_running:
+                self.worker.set_running(True)
+            else:
+                self.toggle_running()
+
+        def _on_cancelled() -> None:
+            if was_running:
+                self.worker.set_running(True)
+
+        self.region_selector.region_selected.connect(_on_selected)
+        self.region_selector.cancelled.connect(_on_cancelled)
+        self.region_selector.show()
+        self.region_selector.raise_()
+        self.region_selector.activateWindow()
+
+    def select_window(self, hwnd: int, title: str) -> None:
+        self.settings.capture_mode = "window"
+        self.settings.capture_window_title = title
+        save_settings(self.settings)
+        self.worker.set_target_window(hwnd)
+        self.worker.update_settings(self.settings)
+        self.overlay.set_show_region_border(True)
+        self.bar.set_target_label(f"🪟 {title}")
+        self.bar.set_status_text(f"已锁定窗口：{title}")
+        if not self._running:
+            self.toggle_running()
+
+    def on_language_changed(self, lang_code: str) -> None:
+        self.settings.source_lang = lang_code
+        save_settings(self.settings)
+        self.worker.update_settings(self.settings)
+        self.bar.set_status_text(f"已切换识别语言，正在加载模型并刷新画面...")
+
+    def on_placement_changed(self, placement_code: str) -> None:
+        self.settings.placement_mode = placement_code
+        save_settings(self.settings)
+        self.worker.update_settings(self.settings)
+
+    def on_glass_theme_changed(self, glass_theme: str) -> None:
+        self.settings.glass_theme = glass_theme
+        save_settings(self.settings)
+        self.overlay.update_settings(self.settings)
+
+    def _collapse_to_orb(self) -> None:
+        screen = QGuiApplication.primaryScreen()
+        if screen and self.orb.pos().isNull():
+            avail = screen.availableGeometry()
+            self.orb.move(avail.right() - 80, avail.bottom() - 96)
+        self.bar.hide()
+        self.orb.show()
+        self.orb.raise_()
+
+    def _expand_from_orb(self) -> None:
+        self.orb.hide()
+        self.bar.show()
+        self.bar.raise_()
+        self.bar.activateWindow()
+
+    def open_settings(self) -> None:
+        dlg = SettingsDialog(self.settings, self.pipeline, self.bar)
+        dlg.settings_applied.connect(self._apply_new_settings)
+        dlg.glossary_updated.connect(self.pipeline.translator.reload_glossary)
+        dlg.cache_clear_requested.connect(self.pipeline.translator.cache.clear)
+        dlg.exec()
+
+    def _apply_new_settings(self, new_settings: AppSettings) -> None:
+        self.settings = new_settings
+        save_settings(self.settings)
+        self.overlay.update_settings(self.settings)
+        self.bar.sync_glass_theme(self.settings.glass_theme)
+        self.bar.update_capture_exclusion(self.settings.exclude_from_capture)
+        self.orb.update_capture_exclusion(self.settings.exclude_from_capture)
+        self.worker.update_settings(self.settings)
+
+    def _minimize_to_tray(self) -> None:
+        self.bar.hide()
+        self.tray.showMessage(
+            "Switch 实时屏幕翻译器",
+            "已最小化到系统托盘，实时翻译与快捷键 (F8/F9/F10/F11) 仍正常工作。",
+            QSystemTrayIcon.MessageIcon.Information,
+            2500,
+        )
+
+    def _restore_bar(self) -> None:
+        self.orb.hide()
+        self.bar.show()
+        self.bar.raise_()
+        self.bar.activateWindow()
+
+    def quit_app(self) -> None:
+        self._unregister_hotkeys()
+        self.worker.stop()
+        self.worker.wait(1500)
+        self.overlay.close()
+        self.bar.close()
+        self.orb.close()
+        self.tray.hide()
+        self.app.quit()
+
+
+def main() -> int:
+    enable_per_monitor_dpi_awareness()
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    controller = SwitchTranslatorApp(app)
+    _ = controller
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
