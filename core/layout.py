@@ -134,7 +134,9 @@ def wrap_chinese_text(text: str, font_size: int, max_width_px: float) -> Tuple[L
         cur_w = 0.0
         for ch in para:
             cw = _char_width_units(ch) * font_size
-            if cur and (cur_w + cw > max_width_px):
+            # Avoid starting a new line with a lone trailing punctuation mark
+            is_trailing_punct = ch in "。，！？；：、.!?,;:）)]】》」"
+            if cur and (cur_w + cw > max_width_px) and not is_trailing_punct:
                 lines.append(cur.rstrip())
                 max_used = max(max_used, cur_w)
                 cur = ch.lstrip()

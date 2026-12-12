@@ -29,7 +29,8 @@ class ScreenCapturer:
 
     def _get_sct(self) -> mss.mss:
         if self._sct is None:
-            self._sct = mss.mss()
+            ctor = getattr(mss, "MSS", mss.mss)
+            self._sct = ctor()
         return self._sct
 
     def close(self) -> None:

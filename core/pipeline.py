@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from core.config import LANGUAGE_PROFILES, AppSettings
 from core.layout import PlacedTranslation, TextBlock, compute_layout
 from core.ocr_engine import MultiLangOCREngine
-from core.translator import TranslatorService
+from core.translator import TranslatorService, is_redundant_translation
 
 
 @dataclass
@@ -88,6 +88,8 @@ class TranslationPipeline:
         text_blocks: List[TextBlock] = []
         for blk, zh in zip(ocr_blocks, translated_texts):
             if not zh.strip():
+                continue
+            if is_redundant_translation(blk.text, zh):
                 continue
             text_blocks.append(
                 TextBlock(

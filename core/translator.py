@@ -36,7 +36,34 @@ _RE_LETTERS = re.compile(
 _IGNORE_TOKENS = {
     "hp", "mp", "sp", "xp", "exp", "lv", "lvl", "fps", "ms", "hz", "kb", "mb", "gb",
     "zl", "zr", "l", "r", "x", "y", "a", "b", "ok", "1p", "2p", "3p", "4p",
+    "ctrl", "alt", "shift", "tab", "esc", "del", "ins", "fn", "f8", "f9", "f10", "f11",
 }
+
+# High-frequency Simplified Chinese characters rarely appearing in standalone Japanese Kanji labels
+_RE_SIMPLIFIED_CN_HINT = re.compile(
+    r"[的了是在我你他她它们这那个就都要能会把给让和与没很里过着看想做用"
+    r"译翻译屏幕游戏页面悬浮窗开关设置选择显示读取软件网站点击授权直接现在可以"
+    r"采集画面集合动物对话思考过程暂停继续全屏区域框选跟踪录制清空缓存引擎自动切换"
+    r"新建插件运行空闲文件编辑视图帮助搜索窗口语言风格透明模糊刷新]"
+)
+# Characters specific to Japanese/Traditional Kanji that ARE worth translating even without Kana
+_RE_JP_KANJI_HINT = re.compile(
+    r"[開発設定開始装備地図冒険記録終了選択確認戻進撃防衛回復魔法道具所持状態強化売却購入移動編成]"
+)
+
+
+def is_redundant_translation(source_text: str, translated_text: str) -> bool:
+    """Return True if translation is essentially identical to source (e.g. already Chinese)."""
+    s = re.sub(r"[\s\W_]+", "", source_text, flags=re.U).lower()
+    t = re.sub(r"[\s\W_]+", "", translated_text, flags=re.U).lower()
+    if not t or s == t:
+        return True
+    # If both are predominantly CJK and share >= 80% characters, suppress redundant badge
+    if _RE_CJK.search(s) and _RE_CJK.search(t) and not (_RE_HIRAGANA.search(source_text) or _RE_KATAKANA.search(source_text)):
+        common = sum(1 for ch in set(s) if ch in t)
+        if common / max(1, len(set(s))) >= 0.78:
+            return True
+    return False
 
 
 def detect_script_lang(text: str, requested_lang: str) -> str:
@@ -86,13 +113,43 @@ def should_skip_translation(text: str, profile_code: str) -> bool:
     if len(cleaned) == 1 and (_RE_HIRAGANA.match(cleaned) or _RE_KATAKANA.match(cleaned)):
         return True
 
-    # For non-Japanese modes, skip text that is already Chinese
-    if profile_code not in ("ja", "auto_ja_en"):
-        cjk_count = len(_RE_CJK.findall(cleaned))
-        if cjk_count > 0 and not (_RE_HIRAGANA.search(cleaned) or _RE_KATAKANA.search(cleaned) or _RE_HANGUL.search(cleaned)):
-            total_letters = len(_RE_LETTERS.findall(cleaned))
-            if total_letters > 0 and (cjk_count / total_letters) >= 0.5:
-                return True
+    has_kana = bool(_RE_HIRAGANA.search(cleaned) or _RE_KATAKANA.search(cleaned))
+    kana_count = len(_RE_HIRAGANA.findall(cleaned)) + len(_RE_KATAKANA.findall(cleaned))
+    has_hangul = bool(_RE_HANGUL.search(cleaned))
+    has_cyrillic = bool(_RE_CYRILLIC.search(cleaned))
+    cjk_count = len(_RE_CJK.findall(cleaned))
+    latin_count = len(_RE_LATIN.findall(cleaned))
+    total_letters = len(_RE_LETTERS.findall(cleaned))
+
+    # Skip single-character desktop toolbar icon hallucinations (e.g. '円', '目', '回')
+    if len(cleaned) == 1 and cjk_count == 1 and not has_kana:
+        return True
+
+    # Skip Chinese UI/chat text on ANY desktop page!
+    if cjk_count > 0 and not has_hangul and not has_cyrillic:
+        cjk_ratio = cjk_count / max(1, total_letters)
+        # Long CJK text (>= 10 chars) with < 12% Kana is Simplified Chinese misread with a stray Kana
+        effectively_no_kana = (not has_kana) or (cjk_count >= 10 and (kana_count / max(1, cjk_count + kana_count)) < 0.12)
+        if effectively_no_kana:
+            if profile_code not in ("ja", "auto_ja_en"):
+                if cjk_ratio >= 0.45:
+                    return True
+            else:
+                if cjk_ratio >= 0.55 and _RE_SIMPLIFIED_CN_HINT.search(cleaned):
+                    eng_words = re.findall(r"[A-Za-z]{3,}", cleaned)
+                    if len(eng_words) < 2:
+                        return True
+                if cjk_count >= 8 and latin_count < 6 and not _RE_JP_KANJI_HINT.search(cleaned):
+                    return True
+                # Long CJK text with stray Kana (<12%) is always Chinese desktop text
+                if cjk_count >= 12 and latin_count < 8:
+                    return True
+
+    # Skip tiny 1-2 char icon/shortcut hallucinations like "Lや", "10:24", "Ctrl+N"
+    if total_letters <= 2 and latin_count >= 1 and kana_count <= 1 and cjk_count == 0 and not has_hangul and not has_cyrillic:
+        return True
+    if total_letters <= 2 and latin_count <= 2 and not has_kana and not has_hangul and not has_cyrillic and cjk_count == 0:
+        return True
 
     return False
 

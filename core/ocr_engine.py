@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
@@ -33,6 +34,18 @@ class OCRBlock:
     detected_lang: str
     bg_rgb: Tuple[int, int, int] = (240, 240, 240)
     bg_luminance: float = 240.0
+
+
+# Strip stray icon artifacts (like green leaf logo misread as 'ø'/'ð'/'α') before CJK/Kana
+_RE_LEADING_ICON_ARTIFACT = re.compile(
+    r"^[øðαβ©®°•●○■□◆◇★☆▲△▶▷▼▽◀◁♪♫†‡§¶¤£¥€¢]+\s*(?=[\u3040-\u30FF\u4E00-\u9FFF])"
+)
+
+
+def _clean_ocr_text(text: str) -> str:
+    t = str(text).strip()
+    t = _RE_LEADING_ICON_ARTIFACT.sub("", t)
+    return t.strip()
 
 
 def _sample_border_bg_color(image_bgr: np.ndarray, rect: Rect) -> Tuple[float, float, float]:
@@ -346,7 +359,7 @@ class MultiLangOCREngine:
             score_f = float(score)
             if score_f < min_confidence:
                 continue
-            cleaned = str(txt).strip()
+            cleaned = _clean_ocr_text(txt)
             if not cleaned:
                 continue
 
