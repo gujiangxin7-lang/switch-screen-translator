@@ -53,12 +53,15 @@ _RE_JP_KANJI_HINT = re.compile(
 
 
 def is_redundant_translation(source_text: str, translated_text: str) -> bool:
-    """Return True if translation is essentially identical to source (e.g. already Chinese)."""
+    """Return True if translation is identical to source or contains no Chinese characters at all."""
     s = re.sub(r"[\s\W_]+", "", source_text, flags=re.U).lower()
     t = re.sub(r"[\s\W_]+", "", translated_text, flags=re.U).lower()
     if not t or s == t:
         return True
-    # If both are predominantly CJK and share >= 80% characters, suppress redundant badge
+    # Never display an untranslated foreign badge (must contain at least 1 Chinese character)
+    if not _RE_CJK.search(translated_text):
+        return True
+    # If both are predominantly CJK and share >= 78% characters, suppress redundant badge
     if _RE_CJK.search(s) and _RE_CJK.search(t) and not (_RE_HIRAGANA.search(source_text) or _RE_KATAKANA.search(source_text)):
         common = sum(1 for ch in set(s) if ch in t)
         if common / max(1, len(set(s))) >= 0.78:
@@ -120,6 +123,14 @@ def should_skip_translation(text: str, profile_code: str) -> bool:
     cjk_count = len(_RE_CJK.findall(cleaned))
     latin_count = len(_RE_LATIN.findall(cleaned))
     total_letters = len(_RE_LETTERS.findall(cleaned))
+
+    # Skip pure handle/username IDs like "MBAPPE7910", "USER_123" (single token with letters+digits)
+    if re.fullmatch(r"[A-Za-z0-9_.\-]{2,}", cleaned) and re.search(r"\d", cleaned) and " " not in cleaned:
+        return True
+
+    # Skip URLs / domains like "gujiangxin7-lang.github.io"
+    if re.search(r"(https?://|\.github\.io|\.com|\.cn|\.org|\.net)", cleaned, re.I):
+        return True
 
     # Skip single-character desktop toolbar icon hallucinations (e.g. '円', '目', '回')
     if len(cleaned) == 1 and cjk_count == 1 and not has_kana:

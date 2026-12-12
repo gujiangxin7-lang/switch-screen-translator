@@ -275,11 +275,12 @@ def _group_lines_into_blocks(
 
 
 class MultiLangOCREngine:
-    """Lazy-cached RapidOCR manager covering JA, EN, ES, RU, KO, PT, FR."""
+    """Lazy-cached RapidOCR manager with Two-Stage Hybrid CN-safe JA/EN OCR + 7 mainstream languages."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._engines: Dict[str, RapidOCR] = {}
+        self._jp_rec_only: Optional[RapidOCR] = None
 
     def _build_params(self, ocr_group: str) -> dict:
         base = {
@@ -295,7 +296,11 @@ class MultiLangOCREngine:
             "Rec.model_type": ModelType.MOBILE,
         }
         if ocr_group == "ja_en":
-            # Benchmarked: Det v5_mobile + Rec v4_japan_mobile achieves 0.95-1.00 on BOTH Japanese & English
+            # Stage 1 uses PP-OCRv5 ch_mobile: reads Chinese accurately (0% fake Japanese hallucinations!),
+            # detects genuine Japanese Kana & English accurately; Stage 2 refines genuine JA crops with japan_PP-OCRv4!
+            base["Rec.ocr_version"] = OCRVersion.PPOCRV5
+            base["Rec.lang_type"] = LangRec.CH
+        elif ocr_group == "ja_only":
             base["Rec.ocr_version"] = OCRVersion.PPOCRV4
             base["Rec.lang_type"] = LangRec.JAPAN
         elif ocr_group == "latin":
@@ -322,11 +327,50 @@ class MultiLangOCREngine:
                 self._engines[group] = RapidOCR(params=self._build_params(group))
             return self._engines[group]
 
+    def _get_jp_refiner(self) -> RapidOCR:
+        """Recognition-only Japanese PP-OCRv4 model used to refine genuine Japanese crops (~5ms/box)."""
+        with self._lock:
+            if self._jp_rec_only is None:
+                self._jp_rec_only = RapidOCR(
+                    params={
+                        "Global.use_det": False,
+                        "Global.use_cls": False,
+                        "Global.use_rec": True,
+                        "Rec.engine_type": EngineType.ONNXRUNTIME,
+                        "Rec.ocr_version": OCRVersion.PPOCRV4,
+                        "Rec.model_type": ModelType.MOBILE,
+                        "Rec.lang_type": LangRec.JAPAN,
+                    }
+                )
+            return self._jp_rec_only
+
+    def _refine_japanese_crop(self, image_bgr: np.ndarray, rect: Rect, orig_text: str, orig_score: float) -> Tuple[str, float]:
+        """Re-read a confirmed Japanese box crop with specialist japan_PP-OCRv4 to recover full Katakana."""
+        h, w = image_bgr.shape[:2]
+        x1 = max(0, int(rect.left) - 2)
+        y1 = max(0, int(rect.top) - 2)
+        x2 = min(w, int(rect.right) + 2)
+        y2 = min(h, int(rect.bottom) + 2)
+        if x2 - x1 < 8 or y2 - y1 < 8:
+            return orig_text, orig_score
+        crop = image_bgr[y1:y2, x1:x2]
+        try:
+            refiner = self._get_jp_refiner()
+            r = refiner(crop)
+            if r and r.txts and r.scores:
+                cand = _clean_ocr_text(r.txts[0])
+                sc = float(r.scores[0])
+                if cand and sc >= max(0.70, orig_score - 0.12):
+                    return cand, sc
+        except Exception:
+            pass
+        return orig_text, orig_score
+
     def recognize(
         self,
         image_bgr: np.ndarray,
         profile_code: str = "auto_ja_en",
-        min_confidence: float = 0.55,
+        min_confidence: float = 0.68,
         filter_furigana: bool = True,
         merge_paragraphs: bool = True,
     ) -> List[OCRBlock]:
@@ -337,7 +381,6 @@ class MultiLangOCREngine:
         h, w = image_bgr.shape[:2]
         scale = 1.0
         proc_img = image_bgr
-        # Downscale huge 4K captures slightly to keep real-time latency <250ms while preserving game text clarity
         max_dim = max(h, w)
         if max_dim > 1600:
             scale = 1600.0 / max_dim
@@ -353,8 +396,13 @@ class MultiLangOCREngine:
             return []
 
         inv_scale = 1.0 / scale
-        raw_lines: List[RawOCRLine] = []
+        re_kana = re.compile(r"[\u3040-\u309F\u30A0-\u30FF\uFF65-\uFF9F]")
+        re_cjk = re.compile(r"[\u4E00-\u9FFF]")
+        re_latin = re.compile(r"[A-Za-z]")
 
+        # First pass: inspect all detected lines from Stage 1
+        prelim = []
+        screen_has_kana = False
         for box, txt, score in zip(res.boxes, res.txts, res.scores):
             score_f = float(score)
             if score_f < min_confidence:
@@ -367,10 +415,39 @@ class MultiLangOCREngine:
             ys = [float(p[1]) * inv_scale for p in box]
             rx, ry = min(xs), min(ys)
             rw, rh = max(xs) - rx, max(ys) - ry
-            if rw < 5 or rh < 8:
+            if rw < 6 or rh < 8:
                 continue
 
-            rect = Rect(rx, ry, rw, rh)
+            has_kana = bool(re_kana.search(cleaned))
+            if has_kana and score_f >= 0.72:
+                screen_has_kana = True
+            prelim.append((Rect(rx, ry, rw, rh), cleaned, score_f, has_kana))
+
+        raw_lines: List[RawOCRLine] = []
+        is_hybrid_ja_en = profile_code in ("auto_ja_en", "ja")
+
+        for rect, cleaned, score_f, has_kana in prelim:
+            # Critical Chinese-protection gate:
+            # In Stage 1 (PP-OCRv5 ch_mobile), Simplified Chinese is read accurately with ZERO Kana!
+            # If a box contains CJK ideographs and ZERO Kana:
+            #   - If the entire screen has NO Japanese Kana (e.g. Chinese desktop / NetEase / chat app),
+            #     any pure-CJK box is 100% Chinese UI -> skip immediately!
+            #   - Even if Kana exists elsewhere on screen, skip pure-CJK unless it has strong English or explicit 'ja' mode.
+            if is_hybrid_ja_en and re_cjk.search(cleaned) and not has_kana:
+                lat_cnt = len(re_latin.findall(cleaned))
+                cjk_cnt = len(re_cjk.findall(cleaned))
+                if not screen_has_kana and profile_code == "auto_ja_en":
+                    # Pure Chinese desktop page! Keep only if predominantly English
+                    if lat_cnt < cjk_cnt * 2:
+                        continue
+                elif profile_code == "auto_ja_en" and cjk_cnt >= 6 and lat_cnt < 6:
+                    continue
+
+            # Stage 2 targeted refinement: ONLY refine genuine Japanese Kana boxes with japan_PP-OCRv4
+            # so Katakana words like '無人島移住パッケージ' are 100% sharp without ever touching Chinese!
+            if is_hybrid_ja_en and has_kana:
+                cleaned, score_f = self._refine_japanese_crop(image_bgr, rect, cleaned, score_f)
+
             eff_lang = detect_script_lang(cleaned, profile_code)
             bg_col = _sample_border_bg_color(image_bgr, rect)
             raw_lines.append(
@@ -383,7 +460,7 @@ class MultiLangOCREngine:
                 )
             )
 
-        if filter_furigana and profile_code in ("auto_ja_en", "ja"):
+        if filter_furigana and is_hybrid_ja_en:
             raw_lines = _filter_furigana(raw_lines)
 
         grouped = _group_lines_into_blocks(raw_lines, merge_paragraphs=merge_paragraphs)

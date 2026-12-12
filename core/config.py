@@ -147,12 +147,13 @@ class AppSettings:
     monitor_index: int = 1  # mss monitor index (1 = primary)
 
     # Real-time loop parameters
-    interval_ms: int = 450
+    interval_ms: int = 350
     diff_threshold: float = 2.2  # Mean pixel diff (0-255) to trigger re-OCR
-    force_refresh_sec: float = 4.0  # Periodic sync even on minor changes
+    clear_diff_threshold: float = 9.0  # Major page/scroll diff -> instantly wipe old badges
+    force_refresh_sec: float = 4.5  # Periodic sync even on minor changes
     merge_paragraphs: bool = True
     filter_furigana: bool = True
-    min_confidence: float = 0.55
+    min_confidence: float = 0.68
 
     # Visual overlay parameters (iOS Liquid Glass style)
     glass_theme: str = "adaptive"  # adaptive, light, dark

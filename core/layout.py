@@ -230,18 +230,16 @@ def compute_layout(
             )
             continue
 
-        # Candidate anchor rectangles
-        cand_below = Rect(src.left, src.bottom + gap, bw, bh)
+        # Candidate anchor rectangles — ALWAYS centered horizontally on the whole source sentence (src.cx)!
         cand_below_center = Rect(src.cx - bw * 0.5, src.bottom + gap, bw, bh)
+        cand_above_center = Rect(src.cx - bw * 0.5, src.top - bh - gap, bw, bh)
         cand_right = Rect(src.right + gap, src.cy - bh * 0.5, bw, bh)
         cand_left = Rect(src.left - bw - gap, src.cy - bh * 0.5, bw, bh)
-        cand_above = Rect(src.left, src.top - bh - gap, bw, bh)
 
         if placement_mode == "below":
             candidates = [
-                ("below", cand_below, 0.0),
-                ("below", cand_below_center, 0.4),
-                ("above", cand_above, 4.0),
+                ("below", cand_below_center, 0.0),
+                ("above", cand_above_center, 3.5),
                 ("right", cand_right, 5.0),
                 ("left", cand_left, 6.0),
             ]
@@ -249,21 +247,20 @@ def compute_layout(
             candidates = [
                 ("right", cand_right, 0.0),
                 ("left", cand_left, 1.2),
-                ("below", cand_below, 3.0),
-                ("above", cand_above, 4.5),
+                ("below", cand_below_center, 3.0),
+                ("above", cand_above_center, 4.5),
             ]
         else:
-            # "smart": tightly below by default, gracefully moves beside/above if below blocks other text
+            # "smart": dead-centered tightly below the source sentence; gracefully moves beside/above if colliding
             candidates = [
-                ("below", cand_below, 0.0),
-                ("right", cand_right, 0.6),
-                ("left", cand_left, 1.4),
-                ("above", cand_above, 1.8),
-                ("below", cand_below_center, 2.2),
+                ("below", cand_below_center, 0.0),
+                ("right", cand_right, 0.9),
+                ("left", cand_left, 1.5),
+                ("above", cand_above_center, 1.8),
             ]
 
         best_score = float("inf")
-        best_rect = _clamp_rect(cand_below, canvas_w, canvas_h, margin)
+        best_rect = _clamp_rect(cand_below_center, canvas_w, canvas_h, margin)
         best_anchor = "below"
 
         for anchor_name, raw_cand, base_bias in candidates:

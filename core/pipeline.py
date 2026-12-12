@@ -231,14 +231,16 @@ def render_annotated_preview(
         gd.rounded_rectangle([bx + 2, by + 1, bx + bw - 2, by + sheen_h], radius=max(4, radius - 2), fill=sheen_col)
 
         font = _load_cn_font(item.font_size)
-        pad_x = max(10, int(item.font_size * 0.50))
-        pad_y = max(4, int(item.font_size * 0.22))
         line_h = int(round(item.font_size * 1.28))
-        ty = by + pad_y
+        total_text_h = len(item.wrapped_lines) * line_h
+        ty = by + max(2, (bh - total_text_h) // 2)
         for line in item.wrapped_lines:
+            bbox = gd.textbbox((0, 0), line, font=font)
+            lw = bbox[2] - bbox[0]
+            tx = bx + max(4, (bw - lw) // 2)
             if not use_light_glass:
-                gd.text((bx + pad_x, ty + 1), line, font=font, fill=(0, 0, 0, 120))
-            gd.text((bx + pad_x, ty), line, font=font, fill=text_col)
+                gd.text((tx, ty + 1), line, font=font, fill=(0, 0, 0, 120))
+            gd.text((tx, ty), line, font=font, fill=text_col)
             ty += line_h
 
         out = Image.alpha_composite(out, glass)

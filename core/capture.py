@@ -76,11 +76,14 @@ class ScreenCapturer:
         m = sct.monitors[idx]
         return self.grab_rect((m["left"], m["top"], m["width"], m["height"]))
 
+    def _make_thumb(self, frame: CapturedFrame) -> np.ndarray:
+        gray = cv2.cvtColor(frame.image_bgr, cv2.COLOR_BGR2GRAY)
+        return cv2.resize(gray, (160, 90), interpolation=cv2.INTER_AREA)
+
     def compute_frame_diff(self, frame: CapturedFrame) -> float:
         """Compute mean absolute difference on a small grayscale thumbnail (0.0 - 255.0)."""
         rect = (frame.origin_x, frame.origin_y, frame.width, frame.height)
-        gray = cv2.cvtColor(frame.image_bgr, cv2.COLOR_BGR2GRAY)
-        thumb = cv2.resize(gray, (160, 90), interpolation=cv2.INTER_AREA)
+        thumb = self._make_thumb(frame)
 
         if self._prev_thumb is None or self._prev_rect != rect:
             self._prev_thumb = thumb
@@ -90,3 +93,11 @@ class ScreenCapturer:
         diff = float(np.mean(cv2.absdiff(thumb, self._prev_thumb)))
         self._prev_thumb = thumb
         return diff
+
+    def compare_with_last(self, frame: CapturedFrame) -> float:
+        """Compare a newly grabbed frame against the last captured thumbnail without mutating state."""
+        rect = (frame.origin_x, frame.origin_y, frame.width, frame.height)
+        if self._prev_thumb is None or self._prev_rect != rect:
+            return 255.0
+        thumb = self._make_thumb(frame)
+        return float(np.mean(cv2.absdiff(thumb, self._prev_thumb)))
