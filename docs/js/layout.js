@@ -138,18 +138,16 @@ export function computeLayout(blocks, canvasW, canvasH, options = {}) {
       continue;
     }
 
-    const candBelow = { x: src.x, y: src.y + src.h + gap, w: bw, h: bh };
     const candBelowCenter = { x: src.x + src.w / 2 - bw / 2, y: src.y + src.h + gap, w: bw, h: bh };
+    const candAboveCenter = { x: src.x + src.w / 2 - bw / 2, y: src.y - bh - gap, w: bw, h: bh };
     const candRight = { x: src.x + src.w + gap, y: src.y + src.h / 2 - bh / 2, w: bw, h: bh };
     const candLeft = { x: src.x - bw - gap, y: src.y + src.h / 2 - bh / 2, w: bw, h: bh };
-    const candAbove = { x: src.x, y: src.y - bh - gap, w: bw, h: bh };
 
     let candidates;
     if (placementMode === "below") {
       candidates = [
-        ["below", candBelow, 0.0],
-        ["below", candBelowCenter, 0.4],
-        ["above", candAbove, 4.0],
+        ["below", candBelowCenter, 0.0],
+        ["above", candAboveCenter, 3.5],
         ["right", candRight, 5.0],
         ["left", candLeft, 6.0],
       ];
@@ -157,21 +155,20 @@ export function computeLayout(blocks, canvasW, canvasH, options = {}) {
       candidates = [
         ["right", candRight, 0.0],
         ["left", candLeft, 1.2],
-        ["below", candBelow, 3.0],
-        ["above", candAbove, 4.5],
+        ["below", candBelowCenter, 3.0],
+        ["above", candAboveCenter, 4.5],
       ];
     } else {
       candidates = [
-        ["below", candBelow, 0.0],
-        ["right", candRight, 0.6],
-        ["left", candLeft, 1.4],
-        ["above", candAbove, 1.8],
-        ["below", candBelowCenter, 2.2],
+        ["below", candBelowCenter, 0.0],
+        ["right", candRight, 0.9],
+        ["left", candLeft, 1.5],
+        ["above", candAboveCenter, 1.8],
       ];
     }
 
     let bestScore = Infinity;
-    let bestRect = clampRect(candBelow, canvasW, canvasH, margin);
+    let bestRect = clampRect(candBelowCenter, canvasW, canvasH, margin);
     let bestAnchor = "below";
 
     for (const [anchorName, rawCand, baseBias] of candidates) {
