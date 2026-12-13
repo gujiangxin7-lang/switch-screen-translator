@@ -201,42 +201,64 @@
       margin-top: 14px; font-size: 11.5px; color: rgba(186, 230, 253, 0.82);
     }
 
-    /* 1. Draggable iOS AssistiveTouch Floating Orb */
+    /* 1. Draggable iOS AssistiveTouch Floating Dock: [译•] + [↻ 重新翻译] */
     #floatingOrb {
       position: fixed;
-      right: 22px; bottom: 26px;
-      width: 58px; height: 58px;
-      border-radius: 50%;
+      right: 20px; bottom: 24px;
+      height: 54px;
+      padding: 6px 8px 6px 7px;
+      gap: 8px;
+      border-radius: 999px;
       z-index: 90;
       cursor: grab; user-select: none; touch-action: none;
       display: flex; align-items: center; justify-content: center;
-      background: radial-gradient(circle at 30% 26%, rgba(255,255,255,0.52) 0%, rgba(255,255,255,0.16) 44%, rgba(15,23,42,0.44) 100%);
+      background: linear-gradient(145deg, rgba(36,48,72,0.78) 0%, rgba(15,22,36,0.76) 100%);
       backdrop-filter: blur(28px) saturate(210%);
       -webkit-backdrop-filter: blur(28px) saturate(210%);
-      border: 1.5px solid rgba(255, 255, 255, 0.48);
+      border: 1.4px solid rgba(255, 255, 255, 0.44);
       box-shadow:
-        inset 0 2px 3px rgba(255,255,255,0.65),
-        inset 0 -3px 6px rgba(0,0,0,0.25),
+        inset 0 1.5px 2px rgba(255,255,255,0.55),
+        inset 0 -2px 5px rgba(0,0,0,0.25),
         0 12px 32px rgba(0,0,0,0.42);
       transition: transform 0.25s var(--spring), opacity 0.35s ease, box-shadow 0.25s ease;
     }
-    #floatingOrb.dragging { cursor: grabbing; transition: none; transform: scale(1.08); }
-    #floatingOrb.idle-dim { opacity: 0.62; }
-    #floatingOrb:hover { opacity: 1 !important; transform: scale(1.06); }
+    #floatingOrb.dragging { cursor: grabbing; transition: none; transform: scale(1.04); }
+    #floatingOrb.idle-dim { opacity: 0.72; }
+    #floatingOrb:hover { opacity: 1 !important; }
     #floatingOrb.hidden { display: none; }
     .orb-inner-ring {
-      width: 40px; height: 40px; border-radius: 50%;
-      background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.44), rgba(255,255,255,0.10));
-      border: 1px solid rgba(255,255,255,0.46);
+      position: relative;
+      width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;
+      background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.38), rgba(255,255,255,0.12));
+      border: 1px solid rgba(255,255,255,0.44);
       display: grid; place-items: center;
-      font-size: 18px; font-weight: 800; color: #fff;
-      text-shadow: 0 1px 4px rgba(0,0,0,0.45);
+      font-size: 17px; font-weight: 800; color: #fff;
+      cursor: pointer;
     }
+    .orb-refresh-pill {
+      border: 1px solid rgba(186,230,253,0.65);
+      background: linear-gradient(135deg, rgba(14,165,233,0.88), rgba(59,130,246,0.86));
+      color: #fff;
+      height: 38px;
+      padding: 0 13px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex; align-items: center; gap: 5px;
+      white-space: nowrap;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.45);
+      transition: background 0.16s ease, transform 0.14s var(--spring);
+    }
+    .orb-refresh-pill:hover { background: linear-gradient(135deg, rgba(56,189,248,0.95), rgba(59,130,246,0.95)); }
+    .orb-refresh-pill:active { transform: scale(0.95); }
+    .orb-refresh-pill.busy { background: linear-gradient(135deg, rgba(99,102,241,0.92), rgba(56,189,248,0.88)); }
     .orb-status-dot {
-      position: absolute; top: 4px; right: 4px;
-      width: 12px; height: 12px; border-radius: 50%;
+      position: absolute; top: -1px; right: -1px;
+      width: 11px; height: 11px; border-radius: 50%;
       background: #94a3b8;
-      border: 2px solid rgba(255,255,255,0.88);
+      border: 2px solid rgba(255,255,255,0.9);
     }
     .orb-status-dot.live { background: #34d399; box-shadow: 0 0 10px #34d399; }
     .orb-status-dot.busy { background: #38bdf8; box-shadow: 0 0 12px #38bdf8; animation: pulseDot 0.9s infinite; }
@@ -464,10 +486,13 @@
       <span id="modelBannerText">正在初始化本地识别模型…</span>
     </div>
 
-    <!-- 1. Draggable iOS AssistiveTouch Floating Orb -->
-    <div id="floatingOrb" title="点击展开透明玻璃控制台 · 拖拽可停靠边缘">
-      <div class="orb-inner-ring">译</div>
-      <span id="orbDot" class="orb-status-dot"></span>
+    <!-- 1. Draggable iOS AssistiveTouch Floating Capsule with Dedicated Refresh Button -->
+    <div id="floatingOrb" title="左侧「译」展开玻璃控制台 · 右侧「↻ 重新翻译」立即刷新 · 拖拽贴边">
+      <div class="orb-inner-ring">
+        译
+        <span id="orbDot" class="orb-status-dot"></span>
+      </div>
+      <button id="orbRefreshBtn" class="orb-refresh-pill" type="button" title="立即重新识别并翻译当前画面">↻ 重新翻译</button>
       <span id="orbCount" class="orb-count">0</span>
     </div>
 
@@ -589,8 +614,8 @@
           <input id="rngBlur" class="ios-range" type="range" min="6" max="38" value="22" />
         </div>
         <div class="slider-item">
-          <div class="field-label"><span>画面检测间隔</span><span id="lblInterval">650ms</span></div>
-          <input id="rngInterval" class="ios-range" type="range" min="350" max="2200" step="50" value="650" />
+          <div class="field-label"><span>画面检测间隔</span><span id="lblInterval">850ms</span></div>
+          <input id="rngInterval" class="ios-range" type="range" min="450" max="2500" step="50" value="850" />
         </div>
 
         <label class="switch-row" style="margin-top:6px;">
@@ -743,6 +768,11 @@
       pillStatus.textContent = shortText;
       orbDot.className = "orb-status-dot" + (state ? " " + state : "");
       pillDot.className = "pill-dot" + (state ? " " + state : "");
+      const rBtn = document.getElementById("orbRefreshBtn");
+      if (rBtn) {
+        rBtn.classList.toggle("busy", state === "busy");
+        rBtn.textContent = state === "busy" ? "⏳ 识别中…" : "↻ 重新翻译";
+      }
     }
 
     ocrWorker.onmessage = (ev) => {
@@ -856,6 +886,7 @@
     (function initDraggableOrb() {
       let dragging = false, moved = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
       floatingOrb.addEventListener("pointerdown", (e) => {
+        if (e.target.closest("#orbRefreshBtn")) return;
         dragging = true; moved = false;
         floatingOrb.setPointerCapture(e.pointerId);
         const rect = floatingOrb.getBoundingClientRect();
@@ -1056,7 +1087,7 @@
       setStatus("识别翻译中…", "正在使用本地 WASM 引擎识别画面外文…", "busy");
 
       try {
-        const maxDim = 1440;
+        const maxDim = 1024;
         const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
         const cw = Math.max(32, Math.round(srcW * scale));
         const ch = Math.max(32, Math.round(srcH * scale));
@@ -1068,9 +1099,10 @@
         const bitmap = await createImageBitmap(captureCanvas);
         const ocrRes = await runWorkerOCR(bitmap, {
           profileCode: selLang.value,
-          minConfidence: 0.55,
+          minConfidence: 0.62,
           filterFurigana: chkFurigana.checked,
           mergeParagraphs: chkMerge.checked,
+          detLimit: 736,
         });
 
         const tTr0 = performance.now();
@@ -1214,14 +1246,15 @@
       const vw = liveVideo.videoWidth, vh = liveVideo.videoHeight;
       if (!vw || !vh) return;
       const diff = computeFrameDiff(liveVideo);
-      const periodic = (performance.now() - lastOcrTime) > 4000;
-      if (!force && diff < 2.2 && !periodic) return;
+      if (diff >= 10) overlayLayer.innerHTML = "";
+      const periodic = (performance.now() - lastOcrTime) > 10000;
+      if (!force && diff < 2.6 && !periodic) return;
       processMediaSource(liveVideo, vw, vh);
     }
 
     function scheduleLoop() {
       if (loopTimer) clearInterval(loopTimer);
-      loopTimer = setInterval(() => captureLiveTick(false), parseInt(rngInterval.value, 10) || 650);
+      loopTimer = setInterval(() => captureLiveTick(false), parseInt(rngInterval.value, 10) || 850);
     }
 
     function syncShareBtnUI(isSharing) {
@@ -1241,7 +1274,7 @@
       try {
         stopScreenShare();
         mediaStream = await navigator.mediaDevices.getDisplayMedia({
-          video: { frameRate: { ideal: 60 } },
+          video: { frameRate: { ideal: 30, max: 30 } },
           audio: false,
         });
         mode = "live";
@@ -1326,6 +1359,11 @@
     document.getElementById("btnToggleVis").onclick = toggleOverlayVisibility;
     document.getElementById("pillVisBtn").onclick = toggleOverlayVisibility;
     document.getElementById("btnNow").onclick = retranslateCurrent;
+    document.getElementById("orbRefreshBtn").onclick = (e) => {
+      e.stopPropagation();
+      overlayLayer.innerHTML = "";
+      retranslateCurrent();
+    };
     document.getElementById("pillMenuBtn").onclick = () => setPopoverOpen(!popoverOpen);
     document.getElementById("pillToOrbBtn").onclick = () => setWidgetMode("orb");
 
