@@ -62,6 +62,7 @@ class TranslationPipeline:
             min_confidence=self.settings.min_confidence,
             filter_furigana=self.settings.filter_furigana,
             merge_paragraphs=self.settings.merge_paragraphs,
+            speed_mode=self.settings.speed_mode,
         )
         ocr_ms = (time.perf_counter() - t_ocr0) * 1000.0
 

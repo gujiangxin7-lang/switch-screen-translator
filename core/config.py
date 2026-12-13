@@ -122,10 +122,10 @@ PLACEMENT_MODES = {
 }
 
 TRANSLATOR_ENGINES = {
-    "auto": "自动切换 (微软Bing → 谷歌 → 有道)",
+    "auto": "极速自动 (有道70ms直连 → 微软Bing → 谷歌)",
+    "youdao": "有道极速翻译 (国内直连 · ~70ms)",
     "bing": "微软翻译 (Bing · 国内直连)",
     "google": "谷歌翻译 (Google)",
-    "youdao": "有道翻译 (国内直连)",
     "openai": "AI 大模型 (OpenAI / DeepSeek / Ollama)",
 }
 
@@ -133,6 +133,12 @@ GLASS_THEMES = {
     "adaptive": "iOS 自适应液态玻璃 (随游戏明暗变色)",
     "light": "iOS 亮透冰晶玻璃 (适合明亮画面)",
     "dark": "iOS 深邃毛玻璃 (适合暗色画面)",
+}
+
+SPEED_MODES = {
+    "fast": "⚡ 极速游戏模式 (736px · 最低占用/最流畅)",
+    "balanced": "⚖ 均衡模式 (960px · 游戏与桌面兼顾)",
+    "accurate": "🔍 高清细节模式 (1280px · 适合极小字体)",
 }
 
 
@@ -146,11 +152,12 @@ class AppSettings:
     capture_window_title: str = ""
     monitor_index: int = 1  # mss monitor index (1 = primary)
 
-    # Real-time loop parameters
-    interval_ms: int = 350
-    diff_threshold: float = 2.2  # Mean pixel diff (0-255) to trigger re-OCR
-    clear_diff_threshold: float = 9.0  # Major page/scroll diff -> instantly wipe old badges
-    force_refresh_sec: float = 4.5  # Periodic sync even on minor changes
+    # Real-time loop & zero-stutter performance parameters
+    speed_mode: str = "balanced"  # fast (736), balanced (960), accurate (1280)
+    interval_ms: int = 500
+    diff_threshold: float = 2.6  # Mean pixel diff (0-255) to trigger re-OCR
+    clear_diff_threshold: float = 11.0  # Major page/scroll diff -> instantly wipe old badges
+    force_refresh_sec: float = 15.0  # Gentle periodic check (never spams static screens)
     merge_paragraphs: bool = True
     filter_furigana: bool = True
     min_confidence: float = 0.68

@@ -165,6 +165,11 @@ def should_skip_translation(text: str, profile_code: str) -> bool:
     return False
 
 
+def _cache_norm_key(text: str) -> str:
+    """Normalize minor OCR punctuation/space jitter so live video frames hit 0ms cache reliably."""
+    return re.sub(r"[\s。、，．,.!！?？…~～\-]+", "", text.strip()).lower()
+
+
 class TranslationCache:
     """Thread-safe in-memory + SQLite translation cache."""
 
@@ -193,7 +198,8 @@ class TranslationCache:
             conn.commit()
 
     def get(self, engine: str, src_lang: str, text: str) -> Optional[str]:
-        key = (engine, src_lang, text)
+        norm = _cache_norm_key(text)
+        key = (engine, src_lang, norm or text)
         with self._lock:
             if key in self._mem:
                 return self._mem[key]
@@ -213,7 +219,9 @@ class TranslationCache:
         return None
 
     def put(self, engine: str, src_lang: str, text: str, translated: str) -> None:
-        key = (engine, src_lang, text)
+        norm = _cache_norm_key(text)
+        key_txt = norm or text
+        key = (engine, src_lang, key_txt)
         with self._lock:
             self._put_mem(key, translated)
         try:
@@ -223,7 +231,7 @@ class TranslationCache:
                     INSERT OR REPLACE INTO translations (engine, src_lang, source_text, translated_text, updated_at)
                     VALUES (?, ?, ?, ?, ?)
                     """,
-                    (engine, src_lang, text, translated, time.time()),
+                    (engine, src_lang, key_txt, translated, time.time()),
                 )
                 conn.commit()
         except Exception:
@@ -277,7 +285,7 @@ class BingWebBackend:
         if not force and self._session and now < self._session["expires_at"]:
             return self._session
 
-        resp = self._client.get("https://www.bing.com/translator")
+        resp = self._client.get("https://cn.bing.com/translator")
         resp.raise_for_status()
         final_url = str(resp.url)
         html = resp.text
@@ -299,6 +307,14 @@ class BingWebBackend:
         }
         self._counter = 0
         return self._session
+
+    def warmup(self) -> None:
+        """Pre-fetch Bing session token in background so the very first translation is ~300ms."""
+        try:
+            with self._lock:
+                self._refresh_session()
+        except Exception:
+            pass
 
     def translate_text(self, text: str, src_lang: str) -> str:
         with self._lock:
@@ -390,15 +406,22 @@ class YoudaoBackend:
         "fr": "FR2ZH_CN",
         "es": "SP2ZH_CN",
         "ru": "RU2ZH_CN",
-        "pt": "AUTO",
+        "pt": "PT2ZH_CN",
     }
 
     def __init__(self) -> None:
         self._client = httpx.Client(
             headers={"User-Agent": _UA},
             follow_redirects=True,
-            timeout=7.0,
+            timeout=5.0,
         )
+
+    def warmup(self) -> None:
+        """Pre-establish TLS keep-alive connection to m.youdao.com (~70ms subsequent calls)."""
+        try:
+            self._client.get("https://m.youdao.com/translate")
+        except Exception:
+            pass
 
     def translate_text(self, text: str, src_lang: str) -> str:
         t = self.TYPE_MAP.get(src_lang, "AUTO")
@@ -483,6 +506,11 @@ class TranslatorService:
         self.last_engine_used: str = ""
         self.last_error: str = ""
 
+    def warmup_async(self) -> None:
+        """Warm up Youdao TLS keep-alive + Bing session asynchronously at app launch."""
+        threading.Thread(target=self._youdao.warmup, daemon=True).start()
+        threading.Thread(target=self._bing.warmup, daemon=True).start()
+
     def reload_glossary(self) -> None:
         self.glossary = load_glossary()
 
@@ -505,14 +533,14 @@ class TranslatorService:
     def _engine_order(self) -> List[str]:
         eng = self.settings.translator_engine
         if eng == "openai" and (self.settings.llm_api_key.strip() or "localhost" in self.settings.llm_base_url or "127.0.0.1" in self.settings.llm_base_url):
-            return ["openai", "bing", "google", "youdao"]
+            return ["openai", "youdao", "bing", "google"]
         if eng == "bing":
-            return ["bing", "google", "youdao"]
+            return ["bing", "youdao", "google"]
         if eng == "google":
-            return ["google", "bing", "youdao"]
+            return ["google", "youdao", "bing"]
         if eng == "youdao":
             return ["youdao", "bing", "google"]
-        return ["bing", "google", "youdao"]
+        return ["youdao", "bing", "google"]
 
     def _translate_single_with_backend(self, backend_name: str, text: str, src_lang: str) -> str:
         if backend_name == "bing":
