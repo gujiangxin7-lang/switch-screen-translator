@@ -93,9 +93,17 @@ QPushButton#PauseBtn {
 QPushButton#PauseBtn:hover {
     background-color: rgba(217, 119, 6, 238);
 }
+QPushButton#RefreshBtn {
+    background-color: rgba(14, 165, 233, 195);
+    border-color: rgba(186, 230, 253, 165);
+    color: #FFFFFF;
+}
+QPushButton#RefreshBtn:hover {
+    background-color: rgba(56, 189, 248, 228);
+}
 QPushButton#RefreshBusyBtn {
-    background-color: rgba(56, 189, 248, 210);
-    border-color: rgba(224, 242, 254, 180);
+    background-color: rgba(99, 102, 241, 215);
+    border-color: rgba(224, 231, 255, 195);
     color: #FFFFFF;
 }
 QPushButton#CloseBtn {
@@ -136,10 +144,10 @@ class FloatingGlassOrb(QWidget):
         self._press_local_x: float = 0.0
         self._moved = False
 
-        self.setFixedSize(118, 52)
+        self.setFixedSize(176, 52)
         self.setMouseTracking(True)
         self.setWindowTitle("全屏翻译悬浮窗")
-        self.setToolTip("左侧「译」展开控制条 · 右侧「↻」立即刷新翻译 · 拖拽贴边 · 右键菜单")
+        self.setToolTip("左侧「译」展开控制条 · 右侧「↻ 重新翻译」立即刷新 · 拖拽贴边 · 右键菜单")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -186,11 +194,11 @@ class FloatingGlassOrb(QWidget):
         self.update()
 
     def _update_tooltip(self) -> None:
-        state_str = "正在识别刷新中…" if self._busy else (f"实时监控中 · 当前 {self._item_count} 处译文" if self._running else "已暂停")
-        self.setToolTip(f"{state_str}\n左半「译」展开设置 · 右半「↻」手动刷新 · 右键快捷菜单")
+        state_str = "正在重新识别翻译…" if self._busy else (f"实时监控中 · 当前 {self._item_count} 处译文" if self._running else "已暂停")
+        self.setToolTip(f"{state_str}\n左侧「译」展开控制条 · 右侧「↻ 重新翻译」立即刷新 · 右键快捷菜单")
 
     def _is_refresh_zone(self, local_x: float) -> bool:
-        return local_x >= (self.width() * 0.52)
+        return local_x >= 54.0
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
@@ -198,25 +206,26 @@ class FloatingGlassOrb(QWidget):
         p.fillRect(self.rect(), Qt.GlobalColor.transparent)
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
         r = QRectF(3, 3, self.width() - 6, self.height() - 6)
         rad = r.height() * 0.5
 
         # Soft outer shadow
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(0, 0, 0, 82))
+        p.setBrush(QColor(0, 0, 0, 88))
         p.drawRoundedRect(r.translated(0, 2), rad, rad)
 
         # Frosted liquid-glass capsule body
         grad = QLinearGradient(r.topLeft(), r.bottomLeft())
-        grad.setColorAt(0.0, QColor(36, 48, 72, 224))
-        grad.setColorAt(1.0, QColor(15, 22, 36, 232))
+        grad.setColorAt(0.0, QColor(34, 46, 70, 228))
+        grad.setColorAt(1.0, QColor(14, 21, 36, 236))
         p.setBrush(grad)
-        p.setPen(QPen(QColor(255, 255, 255, 138), 1.4))
+        p.setPen(QPen(QColor(255, 255, 255, 148), 1.4))
         p.drawRoundedRect(r, rad, rad)
 
         # Top specular glass sheen
-        sheen = QRectF(r.left() + 6, r.top() + 1.5, r.width() - 12, r.height() * 0.36)
+        sheen = QRectF(r.left() + 8, r.top() + 1.5, r.width() - 16, r.height() * 0.34)
         sg = QLinearGradient(sheen.topLeft(), sheen.bottomLeft())
         sg.setColorAt(0.0, QColor(255, 255, 255, 68))
         sg.setColorAt(1.0, QColor(255, 255, 255, 0))
@@ -224,13 +233,10 @@ class FloatingGlassOrb(QWidget):
         p.setBrush(sg)
         p.drawRoundedRect(sheen, sheen.height() * 0.5, sheen.height() * 0.5)
 
-        # Left zone: '译' orb button
+        # Left zone: '译' expand button + live status dot
         left_btn = QRectF(r.left() + 6, r.top() + 5, 36, 36)
-        if self._hover_zone == "expand":
-            p.setBrush(QColor(255, 255, 255, 58))
-        else:
-            p.setBrush(QColor(255, 255, 255, 28))
-        p.setPen(QPen(QColor(255, 255, 255, 95), 1.0))
+        p.setBrush(QColor(255, 255, 255, 58 if self._hover_zone == "expand" else 28))
+        p.setPen(QPen(QColor(255, 255, 255, 105), 1.0))
         p.drawEllipse(left_btn)
 
         f = QFont("Microsoft YaHei UI")
@@ -240,7 +246,6 @@ class FloatingGlassOrb(QWidget):
         p.setPen(QColor(255, 255, 255, 252))
         p.drawText(left_btn, Qt.AlignmentFlag.AlignCenter, "译")
 
-        # Live status dot on left button
         if self._busy:
             dot_col = QColor("#38BDF8")
         elif self._running:
@@ -251,39 +256,43 @@ class FloatingGlassOrb(QWidget):
         p.setPen(QPen(QColor(255, 255, 255, 235), 1.5))
         p.drawEllipse(QRectF(left_btn.right() - 9, left_btn.top() - 1, 10, 10))
 
-        # Divider hairline
-        mid_x = r.center().x() + 1
-        p.setPen(QPen(QColor(255, 255, 255, 42), 1.0))
-        p.drawLine(int(mid_x), int(r.top() + 11), int(mid_x), int(r.bottom() - 11))
-
-        # Right zone: Dedicated Refresh Button ('↻') with live busy spin!
-        right_btn = QRectF(r.right() - 44, r.top() + 5, 38, 36)
+        # Right zone: Prominent sky-blue '↻ 重新翻译' pill button!
+        right_btn = QRectF(left_btn.right() + 8, r.top() + 5, r.right() - left_btn.right() - 14, 36)
         if self._busy:
-            p.setBrush(QColor(14, 165, 233, 195))
-            p.setPen(QPen(QColor(186, 230, 253, 210), 1.2))
+            p.setBrush(QColor(99, 102, 241, 215))
+            p.setPen(QPen(QColor(224, 231, 255, 215), 1.2))
         elif self._hover_zone == "refresh":
-            p.setBrush(QColor(56, 189, 248, 125))
-            p.setPen(QPen(QColor(255, 255, 255, 165), 1.1))
+            p.setBrush(QColor(56, 189, 248, 228))
+            p.setPen(QPen(QColor(224, 242, 254, 220), 1.2))
         else:
-            p.setBrush(QColor(255, 255, 255, 24))
-            p.setPen(QPen(QColor(255, 255, 255, 88), 1.0))
+            p.setBrush(QColor(14, 165, 233, 198))
+            p.setPen(QPen(QColor(186, 230, 253, 175), 1.1))
         p.drawRoundedRect(right_btn, 18, 18)
 
-        # Draw crisp animated circular refresh arrow
+        # Animated spinning refresh icon on left side of right pill
+        icon_cx = right_btn.left() + 18
+        icon_cy = right_btn.center().y()
         p.save()
-        p.translate(right_btn.center())
+        p.translate(icon_cx, icon_cy)
         if self._busy:
             p.rotate(self._spin_angle)
-        arc_pen = QPen(QColor(255, 255, 255, 245), 2.1)
+        arc_pen = QPen(QColor(255, 255, 255, 250), 2.0)
         arc_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         p.setPen(arc_pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        arc_rect = QRectF(-8.0, -8.0, 16.0, 16.0)
-        p.drawArc(arc_rect, 40 * 16, 285 * 16)
-        # Arrowhead at top-right of arc
-        p.drawLine(5, -6, 9, -2)
-        p.drawLine(5, -6, 1, -2)
+        p.drawArc(QRectF(-6.5, -6.5, 13.0, 13.0), 40 * 16, 285 * 16)
+        p.drawLine(4, -5, 7, -2)
+        p.drawLine(4, -5, 1, -2)
         p.restore()
+
+        # Clear readable label '重新翻译' / '识别中…'
+        tf = QFont("Microsoft YaHei UI")
+        tf.setPixelSize(12)
+        tf.setWeight(QFont.Weight.Bold)
+        p.setFont(tf)
+        p.setPen(QColor(255, 255, 255, 255))
+        text_rect = QRectF(right_btn.left() + 28, right_btn.top(), right_btn.width() - 34, right_btn.height())
+        p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, "识别中…" if self._busy else "重新翻译")
 
     def mouseMoveEvent(self, event) -> None:
         if self._drag_origin is not None and event.buttons() & Qt.MouseButton.LeftButton:
@@ -349,7 +358,9 @@ class FloatingControlBar(QWidget):
     force_translate_now = pyqtSignal()
     select_region_requested = pyqtSignal()
     select_fullscreen_requested = pyqtSignal()
+    select_subtitle_zone_requested = pyqtSignal()
     select_window_requested = pyqtSignal(int, str)
+    speed_mode_changed = pyqtSignal(str)
     language_changed = pyqtSignal(str)
     placement_changed = pyqtSignal(str)
     glass_theme_changed = pyqtSignal(str)
@@ -400,7 +411,8 @@ class FloatingControlBar(QWidget):
         self.run_btn.clicked.connect(self.toggle_running.emit)
         row1.addWidget(self.run_btn)
 
-        self.once_btn = QPushButton("↻ 刷新 (F11)")
+        self.once_btn = QPushButton("↻ 重新翻译 (F11)")
+        self.once_btn.setObjectName("RefreshBtn")
         self.once_btn.setToolTip("立即清除旧译文并重新识别当前画面 (F11)")
         self.once_btn.clicked.connect(self.force_translate_now.emit)
         row1.addWidget(self.once_btn)
@@ -516,8 +528,8 @@ class FloatingControlBar(QWidget):
             self.once_btn.setObjectName("RefreshBusyBtn")
             self.status_dot.setStyleSheet("color: #38BDF8; font-size: 12px;")
         else:
-            self.once_btn.setText("↻ 刷新 (F11)")
-            self.once_btn.setObjectName("")
+            self.once_btn.setText("↻ 重新翻译 (F11)")
+            self.once_btn.setObjectName("RefreshBtn")
             dot_col = "#34D399" if self._is_running else "#FBBF24"
             self.status_dot.setStyleSheet(f"color: {dot_col}; font-size: 12px;")
         self.once_btn.style().unpolish(self.once_btn)
@@ -555,9 +567,25 @@ class FloatingControlBar(QWidget):
         act_full.triggered.connect(self.select_fullscreen_requested.emit)
         menu.addAction(act_full)
 
-        act_region = QAction("✂ 框选局部区域 (F10)", self)
+        act_sub = QAction("🎮 极速字幕模式 (仅识别屏幕下半区 · 不卡顿/速度×3)", self)
+        act_sub.triggered.connect(self.select_subtitle_zone_requested.emit)
+        menu.addAction(act_sub)
+
+        act_region = QAction("✂ 手动框选游戏/对话框区域 (F10)", self)
         act_region.triggered.connect(self.select_region_requested.emit)
         menu.addAction(act_region)
+
+        menu.addSeparator()
+        spd_sub = menu.addMenu("⚡ 性能与流畅度档位")
+        for scode, slabel in [
+            ("fast", "⚡ 极速游戏模式 (736px · 最流畅零卡顿)"),
+            ("balanced", "⚖ 均衡标准模式 (960px · 推荐默认)"),
+            ("accurate", "🔍 高清细节模式 (1280px · 适合极小字体)"),
+        ]:
+            prefix = "✓ " if self.settings.speed_mode == scode else "   "
+            sact = QAction(prefix + slabel, self)
+            sact.triggered.connect(lambda _c=False, c=scode: self.speed_mode_changed.emit(c))
+            spd_sub.addAction(sact)
 
         menu.addSeparator()
         win_sub = menu.addMenu("🪟 锁定并跟踪指定窗口 (OBS / PotPlayer / 采集卡)")

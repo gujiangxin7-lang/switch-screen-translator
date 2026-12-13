@@ -31,6 +31,7 @@ from core.config import (
     LANGUAGE_ORDER,
     LANGUAGE_PROFILES,
     PLACEMENT_MODES,
+    SPEED_MODES,
     TRANSLATOR_ENGINES,
     AppSettings,
     load_glossary,
@@ -155,6 +156,14 @@ class SettingsDialog(QDialog):
         if idx >= 0:
             self.engine_combo.setCurrentIndex(idx)
         form.addRow("翻译引擎：", self.engine_combo)
+
+        self.speed_combo = QComboBox()
+        for code, label in SPEED_MODES.items():
+            self.speed_combo.addItem(label, code)
+        sidx = self.speed_combo.findData(self._settings.speed_mode)
+        if sidx >= 0:
+            self.speed_combo.setCurrentIndex(sidx)
+        form.addRow("识别性能档位：", self.speed_combo)
 
         self.interval_spin = QSpinBox()
         self.interval_spin.setRange(200, 3000)
@@ -386,6 +395,7 @@ class SettingsDialog(QDialog):
 
     def _on_save(self) -> None:
         self._settings.translator_engine = self.engine_combo.currentData()
+        self._settings.speed_mode = self.speed_combo.currentData()
         self._settings.interval_ms = self.interval_spin.value()
         self._settings.diff_threshold = float(self.diff_spin.value())
         self._settings.merge_paragraphs = self.merge_chk.isChecked()
