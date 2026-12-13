@@ -440,8 +440,8 @@ async function runOCR(bitmap, opts) {
   srcCtx.drawImage(bitmap, 0, 0);
   const fullPixels = srcCtx.getImageData(0, 0, origW, origH).data;
 
-  // 1. Det inference (resize max side to 960, multiples of 32)
-  const limitSide = 960;
+  // 1. Det inference (fast 640px limit for smooth ~2x faster WASM OCR on Switch games!)
+  const limitSide = opts.detLimit || 640;
   let ratio = 1.0;
   if (Math.max(origW, origH) > limitSide) {
     ratio = limitSide / Math.max(origW, origH);
